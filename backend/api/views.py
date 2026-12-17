@@ -30,16 +30,19 @@ from .connectors.powens import (
 )
 from .rates import rates_for
 from .models import (
-    Attachment, AuditLog, Budget, Comment, Department, Employee,
-    Invitation, Membership, Payment, PayrollItem, Profile,
-    ProviderConnection, Subscription, Supplier, Webhook,
-    Workspace,
+    AppNotification, Attachment, AuditLog, Budget, Comment,
+    Department, Employee, Income, Invitation, MarketOffer,
+    Membership, PartnerOffer, Payment, PayrollItem, Profile,
+    ProviderConnection, Subscription, Supplier, SwitchRequest,
+    Webhook, Workspace,
 )
 from .serializers import (
-    AttachmentSerializer, BudgetSerializer, DepartmentSerializer,
-    EmployeeSerializer, PayrollItemSerializer,
+    AppNotificationSerializer, AttachmentSerializer,
+    BudgetSerializer, DepartmentSerializer, EmployeeSerializer,
+    IncomeSerializer, MarketOfferSerializer,
+    PartnerOfferSerializer, PayrollItemSerializer,
     PaymentSerializer, SubscriptionSerializer, SupplierSerializer,
-    UserSerializer, WebhookSerializer,
+    SwitchRequestSerializer, UserSerializer, WebhookSerializer,
     WorkspaceSerializer, WorkspaceBudgetSerializer,
 )
 
@@ -3178,4 +3181,1036 @@ class SubscriptionBulkCreateView(APIView):
             },
             status=status.HTTP_201_CREATED if created or skipped
             else status.HTTP_400_BAD_REQUEST,
+        )
+
+
+# ------------------------------------------------------------------
+# Objectifs de base v2 : scan de factures, veille tarifaire,
+# migration de fournisseur, revenus, analyse intelligente,
+# offres partenaires.
+# ------------------------------------------------------------------
+
+
+def _extract_invoice_text(upload, pasted_text):
+    """Texte brut d'une facture : champ `text` collé/OCR côté
+    client, ou extraction du fichier — PDF via pypdf, image via
+    pytesseract (si Tesseract installé), texte brut sinon.
+    Renvoie (texte, source, erreur)."""
+    if pasted_text and pasted_text.strip():
+        return pasted_text.strip(), "text", None
+    if upload is None:
+        return "", "none", "Fichier ou texte requis."
+    name = (upload.name or "").lower()
+    data = upload.read()
+    if name.endswith(".pdf") or data[:5] == b"%PDF-":
+        try:
+            import io as _io
+
+            from pypdf import PdfReader
+
+            reader = PdfReader(_io.BytesIO(data))
+            text = "\n".join(
+                (page.extract_text() or "") for page in reader.pages
+            ).strip()
+            if text:
+                return text, "pdf", None
+            return "", "pdf", (
+                "PDF sans couche texte — scannez la photo "
+                "ou collez le texte."
+            )
+        except ImportError:
+            return "", "pdf", (
+                "Lecture PDF indisponible (pypdf manquant "
+                "côté serveur)."
+            )
+        except Exception:
+            return "", "pdf", "PDF illisible."
+    if name.endswith((".txt", ".csv")):
+        return data.decode("utf-8-sig", errors="ignore"), "text", None
+    # Image : OCR si pytesseract + binaire tesseract présents.
+    try:
+        import io as _io
+
+        import pytesseract
+        from PIL import Image
+
+        text = pytesseract.image_to_string(
+            Image.open(_io.BytesIO(data)), lang="fra+eng"
+        ).strip()
+        if text:
+            return text, "ocr", None
+        return "", "ocr", "Aucun texte détecté sur l'image."
+    except ImportError:
+        return "", "image", (
+            "OCR indisponible (pytesseract/Pillow manquants) — "
+            "envoyez un PDF ou collez le texte."
+        )
+    except Exception:
+        return "", "image", (
+            "OCR impossible (Tesseract absent ?) — envoyez un "
+            "PDF ou collez le texte."
+        )
+
+
+def _parse_invoice_fields(text):
+    """Champs d'échéance extraits d'un texte de facture :
+    fournisseur (catalogue), montant, devise, cycle, date."""
+    import re as _re
+
+    from .catalog import CATALOG
+
+    out = {}
+    lower = text.lower()
+
+    # --- Fournisseur : nom du catalogue présent dans le texte ---
+    best_name = None
+    for p in CATALOG:
+        for part in p["name"].split("/"):
+            key = part.strip().lower()
+            if len(key) >= 3 and key in lower:
+                if best_name is None or len(key) > len(best_name):
+                    best_name = key
+                    out["provider"] = part.strip()
+                    out["category"] = p["category"]
+    if best_name:
+        out["name"] = out["provider"]
+    else:
+        # Première ligne « propre » du document comme nom.
+        for line in text.splitlines():
+            cand = line.strip()
+            if 3 <= len(cand) <= 60 and not cand.isdigit():
+                out["name"] = cand
+                break
+
+    # --- Devise ---
+    ccy_map = [
+        (("fcfa", "xaf", "cfaf"), "XAF"),
+        (("xof",), "XOF"),
+        (("€", "eur", "euros"), "EUR"),
+        (("$", "usd"), "USD"),
+        (("£", "gbp"), "GBP"),
+        (("ngn", "₦"), "NGN"),
+        (("mad", "dh"), "MAD"),
+        (("chf",), "CHF"),
+        (("cad",), "CAD"),
+    ]
+    for needles, code in ccy_map:
+        if any(n in lower for n in needles):
+            out["currency"] = code
+            break
+
+    # --- Montant : après un marqueur (total, montant, à payer…)
+    # sinon le plus grand nombre décimal du document. ---
+    marker = _re.search(
+        r"(?:total|montant|amount|ttc|à\s+payer|a\s+payer|due|"
+        r"net\s+à\s+payer|facture|invoice)\s*[:\-]?\s*"
+        r"[^\d]{0,15}(\d[\d\s.,]{1,15}\d)",
+        lower,
+    )
+    candidates = []
+    if marker:
+        candidates.append(marker.group(1))
+    candidates += _re.findall(
+        r"\d[\d\s]{0,10}[.,]\d{1,2}", lower
+    )[:30]
+    amount = None
+    for raw in candidates:
+        cleaned = (
+            raw.replace("\u202f", "").replace("\xa0", "")
+            .replace(" ", "").replace(",", ".")
+        )
+        # « 12.999,00 » européen → « 12999.00 »
+        if cleaned.count(".") > 1:
+            head, _, tail = cleaned.rpartition(".")
+            cleaned = head.replace(".", "") + "." + tail
+        try:
+            val = float(cleaned)
+        except ValueError:
+            continue
+        if 0 < val < 1e12:
+            amount = val if amount is None else max(amount, val)
+    if amount is not None:
+        out["amount"] = round(amount, 2)
+
+    # --- Cycle ---
+    if _re.search(r"hebdo|weekly|semaine", lower):
+        out["cycle"] = "weekly"
+    elif _re.search(r"trimestre|quarterly", lower):
+        out["cycle"] = "quarterly"
+    elif _re.search(r"annuel|année|yearly|annual|/an\b|par an", lower):
+        out["cycle"] = "yearly"
+    elif _re.search(r"mensuel|mois|monthly|/mois\b|par mois", lower):
+        out["cycle"] = "monthly"
+
+    # --- Date d'échéance : la plus tardive trouvée (souvent
+    # « date d'échéance » après la date d'émission). ---
+    found = []
+    for m in _re.finditer(r"(\d{4})-(\d{2})-(\d{2})", text):
+        try:
+            found.append(
+                date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            )
+        except ValueError:
+            pass
+    for m in _re.finditer(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})", text):
+        d_, m_, y_ = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if y_ < 100:
+            y_ += 2000
+        try:
+            found.append(date(y_, m_, d_))
+        except ValueError:
+            pass
+    if found:
+        out["next_due_date"] = max(found).isoformat()
+    return out
+
+
+class InvoiceScanView(APIView):
+    """POST /import/invoice/ — création d'échéance par scan de
+    facture (objectif v2). Entrées : `text` (OCR côté client ou
+    collage) ou `file` (PDF, image → OCR Tesseract, txt).
+    `create=1` crée l'échéance + attache le fichier ; sinon
+    renvoie seulement les champs détectés pour pré-remplissage."""
+
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    permission_classes = [IsAuthenticated, SubscriptionPermission]
+
+    def post(self, request):
+        upload = request.FILES.get("file")
+        text, source, err = _extract_invoice_text(
+            upload, request.data.get("text", "")
+        )
+        if err and not text:
+            return Response(
+                {"detail": err}, status=status.HTTP_400_BAD_REQUEST
+            )
+        parsed = _parse_invoice_fields(text) if text else {}
+
+        if str(request.data.get("create", "")).lower() not in (
+            "1", "true", "yes",
+        ):
+            return Response(
+                {"parsed": parsed, "source": source, "warning": err}
+            )
+
+        if not parsed.get("name") or parsed.get("amount") is None:
+            return Response(
+                {
+                    "detail": (
+                        "Nom ou montant non détecté — complétez "
+                        "manuellement (parsed renvoyé pour "
+                        "pré-remplissage)."
+                    ),
+                    "parsed": parsed,
+                },
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        profile = request.user.profile
+        ws = profile.workspace
+        sub = Subscription.objects.create(
+            owner=request.user,
+            workspace=ws,
+            name=str(parsed["name"])[:120],
+            provider=str(parsed.get("provider", ""))[:120],
+            category=parsed.get("category") or "other",
+            amount=parsed["amount"],
+            currency=parsed.get("currency") or ws.default_currency or "XAF",
+            cycle=parsed.get("cycle") or "monthly",
+            next_due_date=parsed.get("next_due_date")
+            or timezone.localdate() + timedelta(days=30),
+            description=str(
+                request.data.get("description", "")
+            )[:255],
+        )
+        _refresh_statuses(Subscription.objects.filter(pk=sub.pk))
+        sub.refresh_from_db()
+        if upload is not None:
+            try:
+                upload.seek(0)
+                Attachment.objects.create(
+                    workspace=ws,
+                    subscription=sub,
+                    file=upload,
+                    name=upload.name or "facture",
+                    uploaded_by=request.user,
+                )
+            except Exception:
+                pass
+        _audit(
+            request, "create", "subscription",
+            f"{sub.name} (scan)", after=parsed,
+        )
+        _fire_webhooks(
+            ws, "subscription",
+            {"id": sub.pk, "name": sub.name, "via": "scan"},
+        )
+        return Response(
+            {
+                "parsed": parsed,
+                "source": source,
+                "subscription": SubscriptionSerializer(
+                    sub, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+def _market_plans(country):
+    """Plans du marché applicables à un pays : la table
+    `MarketOffer` (flux vivants/partenaires) en priorité,
+    le CATALOG statique en repli si elle est vide.
+    Renvoie [{name, category, countries, plans[]}]."""
+    rows = MarketOffer.objects.filter(active=True)
+    if rows.exists():
+        catalog = {}
+        for o in rows:
+            entry = catalog.setdefault(
+                o.provider,
+                {
+                    "name": o.provider,
+                    "category": o.category,
+                    "countries": o.countries or ["*"],
+                    "plans": [],
+                },
+            )
+            entry["plans"].append(
+                {
+                    "label": o.plan_label,
+                    "amount": float(o.amount),
+                    "currency": o.currency,
+                    "cycle": o.cycle,
+                }
+            )
+        return list(catalog.values())
+    from .catalog import CATALOG
+
+    return CATALOG
+
+
+def _watch_opportunities(workspace, subs):
+    """Veille : pour chaque échéance, meilleure offre du marché
+    (même fournisseur OU concurrent de même catégorie couvrant
+    le pays de l'espace). Partagée entre GET /market-watch/
+    et la commande planifiée `watch_scan`."""
+    country = (workspace.country or "").upper()
+    catalog = _market_plans(country)
+
+    def plan_monthly(plan):
+        return plan["amount"] * _MONTHLY_FACTOR.get(
+            plan.get("cycle"), 1.0
+        )
+
+    opportunities = []
+    for s in subs:
+        current = float(s.amount) * _MONTHLY_FACTOR.get(s.cycle, 1.0)
+        if current <= 0:
+            continue
+        key = (s.provider or s.name).strip().lower()
+        best = None
+        for p in catalog:
+            if "*" not in p["countries"] and country not in [
+                c.upper() for c in p["countries"]
+            ]:
+                continue
+            names = {
+                part.strip().lower()
+                for part in p["name"].split("/")
+            }
+            same_provider = key and (
+                key in names
+                or any(k in key for k in names if len(k) >= 3)
+            )
+            if not same_provider and p["category"] != s.category:
+                continue
+            for plan in p.get("plans") or []:
+                if plan["currency"] != s.currency:
+                    continue
+                monthly = plan_monthly(plan)
+                saving = current - monthly
+                # Économie significative : > 5 % et > 0.5/mois.
+                if saving > 0.5 and monthly < current * 0.95:
+                    score = saving + (1000 if same_provider else 0)
+                    if best is None or score > best[0]:
+                        best = (
+                            score,
+                            {
+                                "provider": p["name"],
+                                "label": plan["label"],
+                                "monthly": round(monthly, 2),
+                                "same_provider": same_provider,
+                            },
+                        )
+        if best:
+            offer = best[1]
+            opportunities.append(
+                {
+                    "subscription_id": s.pk,
+                    "subscription": s.name,
+                    "provider": s.provider or "",
+                    "current_monthly": round(current, 2),
+                    "currency": s.currency,
+                    "best_offer": offer,
+                    "saving_monthly": round(
+                        current - offer["monthly"], 2
+                    ),
+                    "saving_yearly": round(
+                        (current - offer["monthly"]) * 12, 2
+                    ),
+                }
+            )
+    opportunities.sort(
+        key=lambda o: o["saving_monthly"], reverse=True
+    )
+    return opportunities
+
+
+class MarketWatchView(APIView):
+    """GET /market-watch/ — veille permanente : pour chaque
+    échéance, meilleure offre du marché (table MarketOffer —
+    flux vivants — en priorité, CATALOG en repli)."""
+
+    def get(self, request):
+        ws = request.user.profile.workspace
+        subs = list(
+            _visible_subscriptions(request).exclude(cycle="once")
+        )
+        opportunities = _watch_opportunities(ws, subs)
+        return Response(
+            {
+                "opportunities": opportunities,
+                "total_saving_monthly": round(
+                    sum(o["saving_monthly"] for o in opportunities), 2
+                ),
+                "total_saving_yearly": round(
+                    sum(o["saving_yearly"] for o in opportunities), 2
+                ),
+                "currency": ws.default_currency or "",
+                "source": (
+                    "market_offers"
+                    if MarketOffer.objects.filter(active=True).exists()
+                    else "catalog"
+                ),
+            }
+        )
+
+
+class IncomeListCreateView(generics.ListCreateAPIView):
+    """GET/POST /incomes/ — sources de revenu de l'espace
+    (rapprochement charges/revenus de l'analyse)."""
+
+    serializer_class = IncomeSerializer
+    permission_classes = [IsAuthenticated, SubscriptionPermission]
+
+    def get_queryset(self):
+        return Income.objects.filter(
+            workspace=self.request.user.profile.workspace
+        )
+
+    def perform_create(self, serializer):
+        obj = serializer.save(
+            workspace=self.request.user.profile.workspace
+        )
+        _audit(
+            self.request, "create", "income", obj.name,
+            after={"amount": str(obj.amount)},
+        )
+
+
+class IncomeDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """GET/PATCH/DELETE /incomes/<id>/ — suppression réservée
+    au propriétaire (comme les échéances)."""
+
+    serializer_class = IncomeSerializer
+    permission_classes = [IsAuthenticated, SubscriptionPermission]
+
+    def get_queryset(self):
+        return Income.objects.filter(
+            workspace=self.request.user.profile.workspace
+        )
+
+    def perform_update(self, serializer):
+        obj = serializer.save()
+        _audit(self.request, "update", "income", obj.name)
+
+    def perform_destroy(self, instance):
+        _audit(self.request, "delete", "income", instance.name)
+        instance.delete()
+
+
+class PartnerOfferListView(generics.ListAPIView):
+    """GET /offers/ — catalogue d'offres partenaires (vacances,
+    séjours, voyages, mieux-vivre) filtré par pays de l'espace.
+    `?kind=voyage` et `?max=<montant>` pour affiner."""
+
+    serializer_class = PartnerOfferSerializer
+
+    def get_queryset(self):
+        from django.db import models as _m
+
+        ws = self.request.user.profile.workspace
+        qs = PartnerOffer.objects.filter(active=True)
+        qs = qs.filter(
+            _m.Q(workspace__isnull=True) | _m.Q(workspace=ws)
+        )
+        country = (ws.country or "").upper()
+        if country:
+            qs = qs.filter(
+                _m.Q(country="") | _m.Q(country=country)
+            )
+        kind = self.request.query_params.get("kind")
+        if kind:
+            qs = qs.filter(kind=kind)
+        max_price = self.request.query_params.get("max")
+        if max_price:
+            try:
+                qs = qs.filter(price__lte=float(max_price))
+            except ValueError:
+                pass
+        return qs
+
+
+def _switch_steps(sub, target_provider, notice_days):
+    """Checklist de migration générée : résiliation de l'ancien
+    contrat puis souscription au nouveau, avec préavis."""
+    return [
+        {
+            "label": (
+                f"Vérifier l'engagement et le préavis de "
+                f"« {sub.name} » ({notice_days} j)"
+            ),
+            "done": False,
+        },
+        {
+            "label": "Envoyer la lettre de résiliation générée",
+            "done": False,
+        },
+        {
+            "label": (
+                f"Souscrire l'offre {target_provider} "
+                "(lien/portail fournisseur)"
+            ),
+            "done": False,
+        },
+        {
+            "label": (
+                "Mettre à jour l'échéance dans Abonex "
+                "(fournisseur, montant)"
+            ),
+            "done": False,
+        },
+    ]
+
+
+def _switch_letter(request, sub):
+    """Lettre de résiliation type, pré-remplie avec les données
+    de l'espace et de l'échéance."""
+    ws = request.user.profile.workspace
+    user = request.user
+    today = timezone.localdate().strftime("%d/%m/%Y")
+    sender = user.get_full_name() or user.email
+    company = ws.legal_name or ws.name
+    notice = sub.notice_period_days or 30
+    return (
+        f"{sender}\n{company}\n\n"
+        f"À l'attention de {sub.provider or sub.name}\n\n"
+        f"Objet : Résiliation de l'abonnement « {sub.name} »\n\n"
+        f"Le {today},\n\n"
+        f"Madame, Monsieur,\n\n"
+        f"Par la présente, je vous informe de ma décision de "
+        f"résilier l'abonnement « {sub.name} » souscrit auprès "
+        f"de vos services, avec un préavis de {notice} jours "
+        f"conformément aux conditions générales.\n\n"
+        f"Je vous remercie de bien vouloir accuser réception de "
+        f"cette résiliation et de me confirmer la date de fin "
+        f"de contrat ainsi que les modalités de remboursement "
+        f"éventuelles.\n\n"
+        f"Cordialement,\n\n{sender}"
+    )
+
+
+class SwitchRequestListCreateView(APIView):
+    """GET/POST /switch-requests/ — migrations de fournisseur.
+    POST {subscription, target_provider, target_plan?,
+    target_amount?, target_currency?} → checklist + lettre
+    de résiliation générées (procédure pilotée par l'app)."""
+
+    permission_classes = [IsAuthenticated, IsOwnerOrManager]
+
+    def get(self, request):
+        qs = SwitchRequest.objects.filter(
+            workspace=request.user.profile.workspace
+        ).select_related("subscription")
+        return Response(
+            SwitchRequestSerializer(
+                qs, many=True, context={"request": request}
+            ).data
+        )
+
+    def post(self, request):
+        ws = request.user.profile.workspace
+        sub = get_object_or_404(
+            Subscription, pk=request.data.get("subscription"),
+            workspace=ws, archived_at__isnull=True,
+        )
+        target_provider = (
+            request.data.get("target_provider") or ""
+        ).strip()
+        if not target_provider:
+            return Response(
+                {"target_provider": ["Fournisseur cible requis."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        notice = sub.notice_period_days or 30
+        obj = SwitchRequest.objects.create(
+            workspace=ws,
+            subscription=sub,
+            target_provider=target_provider[:120],
+            target_plan=(request.data.get("target_plan") or "")[:120],
+            target_amount=request.data.get("target_amount") or None,
+            target_currency=(
+                request.data.get("target_currency") or sub.currency
+            )[:8],
+            steps=_switch_steps(sub, target_provider, notice),
+            letter=_switch_letter(request, sub),
+            created_by=request.user,
+        )
+        _audit(
+            request, "create", "switch_request",
+            f"{sub.name} → {target_provider}",
+        )
+        return Response(
+            SwitchRequestSerializer(
+                obj, context={"request": request}
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class SwitchRequestDetailView(APIView):
+    """GET/PATCH/DELETE /switch-requests/<id>/ — PATCH accepte
+    {status} et/ou {steps} (checklist cochée) ; DELETE annule
+    (statut cancelled, historique conservé)."""
+
+    permission_classes = [IsAuthenticated, IsOwnerOrManager]
+
+    def _get(self, request, pk):
+        return get_object_or_404(
+            SwitchRequest, pk=pk,
+            workspace=request.user.profile.workspace,
+        )
+
+    def get(self, request, pk):
+        return Response(
+            SwitchRequestSerializer(
+                self._get(request, pk), context={"request": request}
+            ).data
+        )
+
+    def patch(self, request, pk):
+        obj = self._get(request, pk)
+        new_status = request.data.get("status")
+        if new_status is not None:
+            if new_status not in dict(SwitchRequest.STATUSES):
+                return Response(
+                    {"status": ["Statut inconnu."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            obj.status = new_status
+        steps = request.data.get("steps")
+        if isinstance(steps, list):
+            cleaned = []
+            for st_ in steps:
+                if isinstance(st_, dict) and "label" in st_:
+                    cleaned.append(
+                        {
+                            "label": str(st_["label"])[:200],
+                            "done": bool(st_.get("done")),
+                        }
+                    )
+            obj.steps = cleaned
+            if cleaned and all(s["done"] for s in cleaned):
+                obj.status = "done"
+        obj.save()
+        _audit(
+            request, "update", "switch_request",
+            f"{obj.subscription.name} → {obj.target_provider}",
+            after={"status": obj.status},
+        )
+        return Response(
+            SwitchRequestSerializer(
+                obj, context={"request": request}
+            ).data
+        )
+
+    def delete(self, request, pk):
+        obj = self._get(request, pk)
+        obj.status = "cancelled"
+        obj.save(update_fields=["status", "updated_at"])
+        _audit(
+            request, "update", "switch_request",
+            f"{obj.subscription.name} → {obj.target_provider}",
+            after={"status": "cancelled"},
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class FinancialAnalysisView(APIView):
+    """GET /analysis/ — analyse intelligente temps réel :
+    revenus vs charges, reste à vivre réel, économies
+    potentielles (veille + doublons), suggestions et offres
+    partenaires adaptées au budget dégagé."""
+
+    def get(self, request):
+        from collections import defaultdict
+
+        profile = request.user.profile
+        ws = profile.workspace
+        base = ws.default_currency or "XAF"
+        try:
+            rates = rates_for(base) or {}
+        except Exception:
+            rates = {}
+
+        def to_base(amount, currency):
+            if currency == base:
+                return float(amount)
+            rate = rates.get(currency)
+            return float(amount) / rate if rate else None
+
+        def monthly(amount, cycle):
+            return float(amount) * _MONTHLY_FACTOR.get(cycle, 1.0)
+
+        # ---------- Charges mensuelles ----------
+        subs = list(
+            _visible_subscriptions(request).exclude(cycle="once")
+        )
+        charges = 0.0
+        unknown_ccy = set()
+        for s in subs:
+            conv = to_base(monthly(s.amount, s.cycle), s.currency)
+            if conv is None:
+                unknown_ccy.add(s.currency)
+            else:
+                charges += conv
+
+        # ---------- Revenus mensuels ----------
+        incomes_qs = Income.objects.filter(workspace=ws, active=True)
+        incomes = []
+        income_total = 0.0
+        for inc in incomes_qs:
+            conv = to_base(monthly(inc.amount, inc.cycle), inc.currency)
+            if conv is None:
+                unknown_ccy.add(inc.currency)
+                continue
+            income_total += conv
+            incomes.append(
+                {
+                    "id": inc.pk,
+                    "name": inc.name,
+                    "monthly": round(conv, 2),
+                    "currency": base,
+                }
+            )
+
+        # ---------- Reste à vivre ----------
+        # Revenus déclarés prioritaires ; sinon budget mensuel.
+        income_source = "incomes" if incomes_qs.exists() else "budget"
+        ref_income = (
+            income_total
+            if income_source == "incomes"
+            else float(ws.monthly_budget or 0)
+        )
+        rest = round(ref_income - charges, 2) if ref_income else None
+
+        # ---------- Économies potentielles (veille) ----------
+        watch = MarketWatchView()
+        watch.request = request
+        opportunities = watch.get(request).data.get(
+            "opportunities", []
+        )
+        saving_monthly = round(
+            sum(o["saving_monthly"] for o in opportunities), 2
+        )
+        by_name = defaultdict(int)
+        for s in subs:
+            key = (s.provider or s.name).strip().lower()
+            if key:
+                by_name[key] += 1
+        duplicates = sum(v - 1 for v in by_name.values() if v > 1)
+
+        # ---------- Suggestions ----------
+        suggestions = []
+        if duplicates:
+            suggestions.append(
+                {
+                    "kind": "duplicate",
+                    "text": (
+                        f"{duplicates} abonnement(s) en doublon "
+                        f"— fusionnez ou résiliez pour réduire "
+                        f"vos charges."
+                    ),
+                }
+            )
+        if opportunities:
+            top = opportunities[0]
+            suggestions.append(
+                {
+                    "kind": "switch",
+                    "text": (
+                        f"Migrez « {top['subscription']} » vers "
+                        f"{top['best_offer']['provider']} "
+                        f"{top['best_offer']['label']} : "
+                        f"{top['saving_monthly']} "
+                        f"{top['currency']}/mois d'économie."
+                    ),
+                    "subscription_id": top["subscription_id"],
+                }
+            )
+        if ref_income:
+            ratio = charges / ref_income * 100
+            if ratio > 80:
+                suggestions.append(
+                    {
+                        "kind": "ratio",
+                        "text": (
+                            f"Vos charges absorbent "
+                            f"{round(ratio)} % de vos revenus — "
+                            f"priorité aux renégociations et "
+                            f"résiliations."
+                        ),
+                    }
+                )
+        if not incomes_qs.exists():
+            suggestions.append(
+                {
+                    "kind": "incomes",
+                    "text": (
+                        "Déclarez vos revenus pour obtenir un "
+                        "reste à vivre exact (au lieu du budget "
+                        "mensuel)."
+                    ),
+                }
+            )
+
+        # ---------- Offres partenaires ----------
+        # Budget « mieux vivre » : reste à vivre actuel +
+        # économies déblocables par la veille.
+        freed = (rest or 0) + saving_monthly
+        offers = []
+        if freed > 0:
+            offer_qs = PartnerOffer.objects.filter(
+                active=True, price__isnull=False, price__lte=freed
+            ).order_by("price")
+            country = (ws.country or "").upper()
+            for o in offer_qs:
+                if o.country and o.country.upper() != country:
+                    continue
+                offers.append(PartnerOfferSerializer(o).data)
+        return Response(
+            {
+                "currency": base,
+                "monthly_charges": round(charges, 2),
+                "monthly_incomes": round(income_total, 2),
+                "income_source": income_source,
+                "reference_income": round(ref_income, 2),
+                "reste_a_vivre": rest,
+                "charges_ratio": (
+                    round(charges / ref_income * 100, 1)
+                    if ref_income
+                    else None
+                ),
+                "subscriptions_count": len(subs),
+                "duplicates": duplicates,
+                "saving_potential_monthly": saving_monthly,
+                "saving_potential_yearly": round(
+                    saving_monthly * 12, 2
+                ),
+                "unknown_currencies": sorted(unknown_ccy),
+                "suggestions": suggestions,
+                "offers": offers[:10],
+                "incomes": incomes,
+                "opportunities": opportunities[:10],
+            }
+        )
+
+
+# ------------------------------------------------------------------
+# Temps réel : notifications serveur, flux d'offres marché,
+# envoi réel de la lettre de résiliation.
+# ------------------------------------------------------------------
+
+
+class NotificationListView(generics.ListAPIView):
+    """GET /notifications/ — notifications serveur de l'espace
+    (alertes veille, infos métier). `?unread=1` pour les non
+    lues seulement."""
+
+    serializer_class = AppNotificationSerializer
+
+    def get_queryset(self):
+        qs = AppNotification.objects.filter(
+            workspace=self.request.user.profile.workspace
+        )
+        if self.request.query_params.get("unread"):
+            qs = qs.filter(read_at__isnull=True)
+        return qs
+
+
+class NotificationReadView(APIView):
+    """POST /notifications/<id>/read/ ou {"all": true} sur
+    /notifications/read/ — marque lu."""
+
+    def post(self, request, pk=None):
+        ws = request.user.profile.workspace
+        if pk is None or request.data.get("all"):
+            AppNotification.objects.filter(
+                workspace=ws, read_at__isnull=True
+            ).update(read_at=timezone.now())
+            return Response({"marked": "all"})
+        obj = get_object_or_404(
+            AppNotification, pk=pk, workspace=ws
+        )
+        obj.read_at = timezone.now()
+        obj.save(update_fields=["read_at"])
+        return Response(AppNotificationSerializer(obj).data)
+
+
+class MarketOfferListCreateView(APIView):
+    """GET /market-offers/ — offres du marché visibles.
+    POST réservé au staff/partenaires : alimente la veille en
+    prix vivants (update_or_create sur la clé naturelle)."""
+
+    def get_permissions(self):
+        from rest_framework.permissions import IsAdminUser
+
+        if self.request.method == "POST":
+            return [IsAdminUser()]
+        return super().get_permissions()
+
+    def get(self, request):
+        qs = MarketOffer.objects.filter(active=True)
+        return Response(
+            MarketOfferSerializer(qs, many=True).data
+        )
+
+    def post(self, request):
+        """Accepte une offre unique ou {offers: [...]} en masse."""
+        items = request.data.get("offers")
+        if isinstance(items, list):
+            payloads = items
+        else:
+            payloads = [request.data]
+        created = updated = 0
+        errors = []
+        for i, payload in enumerate(payloads):
+            ser = MarketOfferSerializer(data=payload)
+            if not ser.is_valid():
+                errors.append({"index": i, "errors": ser.errors})
+                continue
+            key = {
+                "provider": ser.validated_data["provider"],
+                "plan_label": ser.validated_data["plan_label"],
+                "currency": ser.validated_data["currency"],
+                "cycle": ser.validated_data["cycle"],
+            }
+            _, was_created = MarketOffer.objects.update_or_create(
+                defaults={
+                    **ser.validated_data,
+                    "source": request.data.get("source") or "api",
+                },
+                **key,
+            )
+            created += was_created
+            updated += not was_created
+        return Response(
+            {"created": created, "updated": updated, "errors": errors},
+            status=status.HTTP_201_CREATED if created or updated
+            else status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class MarketOfferDetailView(APIView):
+    """PATCH/DELETE /market-offers/<id>/ — désactivation ou
+    correction d'une offre du marché (staff uniquement)."""
+
+    def get_permissions(self):
+        from rest_framework.permissions import IsAdminUser
+
+        return [IsAdminUser()]
+
+    def patch(self, request, pk):
+        obj = get_object_or_404(MarketOffer, pk=pk)
+        ser = MarketOfferSerializer(
+            obj, data=request.data, partial=True
+        )
+        ser.is_valid(raise_exception=True)
+        ser.save()
+        return Response(ser.data)
+
+    def delete(self, request, pk):
+        obj = get_object_or_404(MarketOffer, pk=pk)
+        obj.active = False
+        obj.save(update_fields=["active", "fetched_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SwitchRequestSendLetterView(APIView):
+    """POST /switch-requests/<id>/send-letter/ {email} — envoie
+    réellement la lettre de résiliation au fournisseur par
+    e-mail (SMTP configuré) ; coche l'étape « Envoyer »."""
+
+    permission_classes = [IsAuthenticated, IsOwnerOrManager]
+
+    def post(self, request, pk):
+        obj = get_object_or_404(
+            SwitchRequest, pk=pk,
+            workspace=request.user.profile.workspace,
+        )
+        if obj.status == "cancelled":
+            return Response(
+                {"detail": "Demande annulée."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        recipient = (request.data.get("email") or "").strip()
+        if "@" not in recipient:
+            return Response(
+                {"email": ["Adresse e-mail du fournisseur requise."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        sub = obj.subscription
+        try:
+            send_mail(
+                subject=(
+                    f"Résiliation de l'abonnement « {sub.name} »"
+                ),
+                message=obj.letter,
+                from_email=None,  # DEFAULT_FROM_EMAIL
+                recipient_list=[recipient],
+                fail_silently=False,
+            )
+        except Exception:
+            return Response(
+                {"detail": "Envoi impossible — SMTP non configuré "
+                           "ou injoignable."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        # Coche l'étape d'envoi et fait passer la demande en cours.
+        steps = obj.steps or []
+        for st_ in steps:
+            if "résiliation" in str(st_.get("label", "")).lower():
+                st_["done"] = True
+        obj.steps = steps
+        if obj.status == "requested":
+            obj.status = "in_progress"
+        obj.save(update_fields=["steps", "status", "updated_at"])
+        _audit(
+            request, "update", "switch_request",
+            f"{sub.name} → {obj.target_provider}",
+            after={"letter_sent_to": recipient},
+        )
+        return Response(
+            SwitchRequestSerializer(
+                obj, context={"request": request}
+            ).data
         )

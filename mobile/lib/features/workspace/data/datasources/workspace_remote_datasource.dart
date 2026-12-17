@@ -443,4 +443,194 @@ class WorkspaceRemoteDataSource {
     );
     return res.data!;
   }
+
+  // ---------- Objectifs v2 : scan, veille, revenus, offres ----------
+
+  /// POST /import/invoice/ avec du texte (OCR client ou collage)
+  /// → {parsed: {name, provider, amount, currency, cycle,
+  /// next_due_date}} pour pré-remplissage.
+  Future<Map<String, dynamic>> scanInvoiceText(String text) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.invoiceScan,
+      data: {'text': text},
+    );
+    return res.data ?? {};
+  }
+
+  /// POST /import/invoice/ avec un fichier PDF/image → OCR
+  /// serveur (pypdf/Tesseract) puis mêmes champs détectés.
+  /// Sur le web [path] est null : passer les [bytes] du fichier.
+  Future<Map<String, dynamic>> scanInvoiceFile(
+    String? path,
+    String filename, {
+    List<int>? bytes,
+  }) async {
+    final MultipartFile part;
+    if (bytes != null) {
+      part = MultipartFile.fromBytes(bytes, filename: filename);
+    } else {
+      part = await MultipartFile.fromFile(path!, filename: filename);
+    }
+    final form = FormData.fromMap({'file': part});
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.invoiceScan,
+      data: form,
+    );
+    return res.data ?? {};
+  }
+
+  /// POST /import/invoice/ {text|file, create: '1'} → crée
+  /// l'échéance et renvoie {subscription, parsed}.
+  Future<Map<String, dynamic>> createFromInvoice({
+    String? text,
+    String? path,
+    String? filename,
+    Map<String, dynamic>? overrides,
+  }) async {
+    final Object data;
+    if (path != null) {
+      data = FormData.fromMap({
+        'file': await MultipartFile.fromFile(
+          path,
+          filename: filename,
+        ),
+        'create': '1',
+        if (overrides != null)
+          'description': overrides['description'] ?? '',
+      });
+    } else {
+      data = {'text': ?text, 'create': '1'};
+    }
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.invoiceScan,
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  /// GET /market-watch/ → {opportunities[], totals} — chaque
+  /// opportunité : subscription, offre moins chère, économies.
+  Future<Map<String, dynamic>> marketWatch() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      ApiEndpoints.marketWatch,
+    );
+    return res.data ?? {};
+  }
+
+  /// GET/POST/PATCH/DELETE /incomes/ — revenus déclarés.
+  Future<List<Map<String, dynamic>>> incomes() async {
+    final res = await _dio.get<List<dynamic>>(ApiEndpoints.incomes);
+    return (res.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> createIncome(
+    Map<String, dynamic> payload,
+  ) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.incomes,
+      data: payload,
+    );
+    return res.data ?? {};
+  }
+
+  Future<void> updateIncome(int id, Map<String, dynamic> payload) =>
+      _dio.patch<void>(ApiEndpoints.income(id), data: payload);
+
+  Future<void> deleteIncome(int id) =>
+      _dio.delete<void>(ApiEndpoints.income(id));
+
+  /// GET /offers/ → offres partenaires du pays (vacances…).
+  Future<List<Map<String, dynamic>>> offers({double? max}) async {
+    final res = await _dio.get<List<dynamic>>(
+      ApiEndpoints.offers,
+      queryParameters: {'max': ?max},
+    );
+    return (res.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  /// GET/POST/PATCH/DELETE /switch-requests/ — migrations.
+  Future<List<Map<String, dynamic>>> switchRequests() async {
+    final res = await _dio.get<List<dynamic>>(
+      ApiEndpoints.switchRequests,
+    );
+    return (res.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> createSwitchRequest(
+    Map<String, dynamic> payload,
+  ) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.switchRequests,
+      data: payload,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> updateSwitchRequest(
+    int id,
+    Map<String, dynamic> payload,
+  ) async {
+    final res = await _dio.patch<Map<String, dynamic>>(
+      ApiEndpoints.switchRequest(id),
+      data: payload,
+    );
+    return res.data ?? {};
+  }
+
+  Future<void> cancelSwitchRequest(int id) =>
+      _dio.delete<void>(ApiEndpoints.switchRequest(id));
+
+  /// GET /analysis/ → analyse intelligente complète (revenus,
+  /// charges, reste à vivre, économies, suggestions, offres).
+  Future<Map<String, dynamic>> analysis() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      ApiEndpoints.analysis,
+    );
+    return res.data ?? {};
+  }
+
+  /// GET /notifications/ → alertes serveur (veille tarifaire,
+  /// infos métier). `unreadOnly` filtre les non lues.
+  Future<List<Map<String, dynamic>>> serverNotifications({
+    bool unreadOnly = false,
+  }) async {
+    final res = await _dio.get<List<dynamic>>(
+      ApiEndpoints.notifications,
+      queryParameters: {if (unreadOnly) 'unread': '1'},
+    );
+    return (res.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  /// POST `notifications/<id>/read/` — marque une alerte lue.
+  Future<void> markNotificationRead(int id) =>
+      _dio.post<void>(ApiEndpoints.notificationRead(id));
+
+  /// POST /notifications/read/ {all: true} — tout marquer lu.
+  Future<void> markAllNotificationsRead() =>
+      _dio.post<void>(
+        ApiEndpoints.notificationsReadAll,
+        data: {'all': true},
+      );
+
+  /// POST `switch-requests/<id>/send-letter/` {email} — envoie
+  /// réellement la lettre de résiliation par e-mail au
+  /// fournisseur (SMTP côté serveur).
+  Future<Map<String, dynamic>> sendSwitchLetter(
+    int id,
+    String email,
+  ) async {
+    final res = await _dio.post<Map<String, dynamic>>(
+      ApiEndpoints.switchSendLetter(id),
+      data: {'email': email},
+    );
+    return res.data ?? {};
+  }
 }

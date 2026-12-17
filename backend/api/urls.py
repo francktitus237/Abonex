@@ -150,4 +150,39 @@ urlpatterns = [
         "connections/<int:pk>/resync/",
         views.ConnectionResyncView.as_view(),
     ),
+    # Objectifs v2 : scan facture, veille, migration, revenus,
+    # analyse, offres partenaires.
+    path("import/invoice/", views.InvoiceScanView.as_view()),
+    path("market-watch/", views.MarketWatchView.as_view()),
+    path("incomes/", views.IncomeListCreateView.as_view()),
+    path("incomes/<int:pk>/", views.IncomeDetailView.as_view()),
+    path("offers/", views.PartnerOfferListView.as_view()),
+    path(
+        "switch-requests/",
+        views.SwitchRequestListCreateView.as_view(),
+    ),
+    path(
+        "switch-requests/<int:pk>/",
+        views.SwitchRequestDetailView.as_view(),
+    ),
+    path(
+        "switch-requests/<int:pk>/send-letter/",
+        views.SwitchRequestSendLetterView.as_view(),
+    ),
+    path("analysis/", views.FinancialAnalysisView.as_view()),
+    # Temps réel : notifications serveur + flux d'offres marché.
+    path("notifications/", views.NotificationListView.as_view()),
+    path(
+        "notifications/read/",
+        views.NotificationReadView.as_view(),
+    ),
+    path(
+        "notifications/<int:pk>/read/",
+        views.NotificationReadView.as_view(),
+    ),
+    path("market-offers/", views.MarketOfferListCreateView.as_view()),
+    path(
+        "market-offers/<int:pk>/",
+        views.MarketOfferDetailView.as_view(),
+    ),
 ]

@@ -529,6 +529,182 @@ class Attachment(models.Model):
         ordering = ["-created_at"]
 
 
+class Income(models.Model):
+    """Source de revenu de l'espace (salaire, freelance, loyer
+    perçu…) — sert au rapprochement charges/revenus de
+    l'analyse intelligente et au « reste à vivre » réel."""
+
+    CYCLES = [
+        ("monthly", "Mensuel"),
+        ("weekly", "Hebdomadaire"),
+        ("quarterly", "Trimestriel"),
+        ("yearly", "Annuel"),
+        ("once", "Ponctuel"),
+    ]
+
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="incomes"
+    )
+    name = models.CharField(max_length=120)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=8, default="XAF")
+    cycle = models.CharField(
+        max_length=16, choices=CYCLES, default="monthly"
+    )
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-amount"]
+
+
+class PartnerOffer(models.Model):
+    """Offre partenaire (vacances, séjours, voyages, mieux-vivre)
+    suggérée quand les économies dégagent du reste à vivre —
+    sujette à accords commerciaux avec les opérateurs du secteur.
+    `workspace` null = offre globale du catalogue partenaire."""
+
+    KINDS = [
+        ("vacances", "Vacances"),
+        ("sejour", "Séjour"),
+        ("voyage", "Voyage"),
+        ("loisirs", "Loisirs"),
+        ("mieux_vivre", "Mieux-vivre"),
+    ]
+
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE,
+        related_name="partner_offers", null=True, blank=True,
+    )
+    title = models.CharField(max_length=160)
+    kind = models.CharField(
+        max_length=16, choices=KINDS, default="vacances"
+    )
+    partner = models.CharField(max_length=120, blank=True)
+    description = models.CharField(max_length=500, blank=True)
+    price = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    currency = models.CharField(max_length=8, default="XAF")
+    url = models.URLField(max_length=500, blank=True)
+    # Pays cible de l'offre (ISO alpha-2) — vide = tous pays.
+    country = models.CharField(max_length=2, blank=True, default="")
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["price"]
+
+
+class SwitchRequest(models.Model):
+    """Demande de migration/changement de fournisseur pilotée
+    depuis l'app : l'utilisateur choisit une offre moins chère
+    détectée par la veille → la procédure (checklist + lettre
+    de résiliation type) est générée et suivie ici."""
+
+    STATUSES = [
+        ("requested", "Demandée"),
+        ("in_progress", "En cours"),
+        ("done", "Terminée"),
+        ("cancelled", "Annulée"),
+    ]
+
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE,
+        related_name="switch_requests",
+    )
+    subscription = models.ForeignKey(
+        Subscription, on_delete=models.CASCADE,
+        related_name="switch_requests",
+    )
+    target_provider = models.CharField(max_length=120)
+    target_plan = models.CharField(max_length=120, blank=True)
+    target_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    target_currency = models.CharField(max_length=8, blank=True)
+    status = models.CharField(
+        max_length=16, choices=STATUSES, default="requested"
+    )
+    # Étapes de la procédure générée : [{label, done}] —
+    # l'app les coche au fil de la migration.
+    steps = models.JSONField(default=list, blank=True)
+    # Lettre de résiliation type générée (texte prêt à envoyer).
+    letter = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True,
+        related_name="switch_requests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class MarketOffer(models.Model):
+    """Offre tarifaire du marché (veille temps réel) : chaque
+    ligne = un plan public d'un fournisseur, alimentée par les
+    partenaires/opérations via `POST /market-offers/` ou
+    `import_market_offers` — `seed_market` l'initialise depuis
+    le CATALOG statique en attendant des flux vivants."""
+
+    provider = models.CharField(max_length=120)
+    plan_label = models.CharField(max_length=120)
+    category = models.CharField(
+        max_length=16, choices=Subscription.CATEGORIES
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=8, default="XAF")
+    cycle = models.CharField(
+        max_length=16, choices=Subscription.CYCLES, default="monthly"
+    )
+    # Pays couverts : liste ISO alpha-2 ; ["*"] = international.
+    countries = models.JSONField(default=list, blank=True)
+    url = models.URLField(max_length=500, blank=True)
+    source = models.CharField(max_length=40, default="manual")
+    active = models.BooleanField(default=True)
+    fetched_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["provider", "amount"]
+        unique_together = [
+            ("provider", "plan_label", "currency", "cycle")
+        ]
+
+    def __str__(self):
+        return f"{self.provider} {self.plan_label} ({self.amount})"
+
+
+class AppNotification(models.Model):
+    """Notification persistée côté serveur (veille tarifaire,
+    alertes métier) — lue par le centre de notifications de
+    l'app au lieu d'être recalculée côté client."""
+
+    KINDS = [
+        ("market_alert", "Économie détectée"),
+        ("info", "Information"),
+    ]
+
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    kind = models.CharField(
+        max_length=16, choices=KINDS, default="info"
+    )
+    title = models.CharField(max_length=200)
+    body = models.CharField(max_length=500, blank=True)
+    # Données métier : {"key": "sub_id:provider", "subscription_id": …}
+    data = models.JSONField(default=dict, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
 class AuditLog(models.Model):
     """Journal d'audit : qui a créé/modifié/supprimé/payé quoi
     et quand (étude §4.5) — consultable par le propriétaire."""

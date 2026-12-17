@@ -172,6 +172,25 @@ class _ProfileView extends StatelessWidget {
                   trailing: const Icon(LucideIcons.chevronRight, size: 18),
                   onTap: () => context.push(AppRoutes.integrations),
                 ),
+                // Économies : veille tarifaire, migrations de
+                // fournisseur, analyse revenus/charges et offres
+                // partenaires — objectif cœur de l'app (v2).
+                const Divider(indent: 56),
+                ListTile(
+                  leading: _TileIcon(icon: LucideIcons.piggyBank),
+                  title: Text(context.tr('sav.tile')),
+                  subtitle: Text(context.tr('sav.tileSub')),
+                  trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                  onTap: () => context.push(AppRoutes.savings),
+                ),
+                const Divider(indent: 56),
+                ListTile(
+                  leading: _TileIcon(icon: LucideIcons.wallet),
+                  title: Text(context.tr('inc.tile')),
+                  subtitle: Text(context.tr('inc.tileSub')),
+                  trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                  onTap: () => context.push(AppRoutes.incomes),
+                ),
                 // Informations société : nom, raison sociale,
                 // NIU, secteur — espaces entreprise, owner/manager.
                 if ((user.workspace?.isBusiness ?? false) &&

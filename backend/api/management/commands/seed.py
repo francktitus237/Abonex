@@ -8,7 +8,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from api.models import Payment, Profile, Subscription, Workspace
+from api.models import (
+    Income, PartnerOffer, Payment, Profile, Subscription, Workspace,
+)
 
 
 class Command(BaseCommand):
@@ -18,6 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--regional-demo", action="store_true")
 
     def handle(self, *args, **kwargs):
+        self.seed_offers()
         if kwargs["regional_demo"]:
             self.seed_regional()
             return
@@ -98,7 +101,77 @@ class Command(BaseCommand):
                     "cycle": cycle,
                 },
             )
+        for name, amount, cycle in [
+            ("Salaire", 950000, "monthly"),
+            ("Location appartement", 75000, "monthly"),
+            ("Consulting freelance", 120000, "quarterly"),
+        ]:
+            Income.objects.get_or_create(
+                workspace=workspace, name=name,
+                defaults={
+                    "amount": amount, "currency": "XAF",
+                    "cycle": cycle,
+                },
+            )
         self.stdout.write(self.style.SUCCESS("Données de démo prêtes."))
+
+    def seed_offers(self):
+        """Catalogue d'offres partenaires globales (vacances,
+        séjours, voyages, mieux-vivre) — workspace null =
+        visibles par tous les espaces du pays cible."""
+        offers = [
+            # (title, kind, partner, description, price, ccy, country)
+            ("Week-end détente à Kribi", "vacances",
+             "Hôtel Ilomba",
+             "2 nuits en bord de mer, petit-déjeuner inclus.",
+             85000, "XAF", "CM"),
+            ("Séjour 3 jours à Limbé", "sejour",
+             "Finney Hotel",
+             "3 jours / 2 nuits, jardin botanique et plages de "
+             "sable noir.", 120000, "XAF", "CM"),
+            ("Excursion mont Manengouba", "voyage",
+             "Cameroon Tours",
+             "Randonnée guidée 2 jours, lacs jumeaux, transport "
+             "inclus.", 95000, "XAF", "CM"),
+            ("Vol Douala–Paris aller-retour", "voyage",
+             "Air France",
+             "Classe économique, bagage 23 kg inclus.",
+             450000, "XAF", ""),
+            ("Salle de sport — mois", "mieux_vivre",
+             "Fitness Park",
+             "Accès illimité 7j/7, cours collectifs inclus.",
+             25000, "XAF", ""),
+            ("Spa & massage — séance", "loisirs",
+             "Dreamland Spa",
+             "Séance bien-être 1 h, sauna inclus.",
+             18000, "XAF", ""),
+            ("Escapade Côte d'Azur — 4 nuits", "vacances",
+             "Promenade Hotel",
+             "4 nuits à Nice, petit-déjeuner, proche plage.",
+             320, "EUR", "FR"),
+            ("Week-end gastronomique Lyon", "sejour",
+             "Bocuse Experience",
+             "2 jours, dîner gastronomique et visite des "
+             "traboules.", 240, "EUR", "FR"),
+            ("Vol Paris–Lisbonne aller-retour", "voyage",
+             "TAP Portugal",
+             "Classe économique, départs CDG.",
+             130, "EUR", ""),
+            ("Pass musées annuel", "mieux_vivre",
+             "Musée Pass",
+             "Accès illimité à 50 musées partenaires.",
+             60, "EUR", "FR"),
+        ]
+        for title, kind, partner, desc, price, ccy, country in offers:
+            PartnerOffer.objects.get_or_create(
+                title=title,
+                defaults={
+                    "kind": kind, "partner": partner,
+                    "description": desc, "price": price,
+                    "currency": ccy, "country": country,
+                },
+            )
+        self.stdout.write("Offres partenaires prêtes.")
 
     @transaction.atomic
     def seed_regional(self):
@@ -177,6 +250,17 @@ class Command(BaseCommand):
                         subscription=sub, workspace=workspace, recorded_by=owner,
                         amount=sub.amount, due_date=today,
                     )
+            for name, amount, cycle in [
+                ("Salaire", 1200000 if cm else 4200, "monthly"),
+                ("Activité secondaire", 150000 if cm else 500, "monthly"),
+            ]:
+                Income.objects.get_or_create(
+                    workspace=workspace, name=name,
+                    defaults={
+                        "amount": amount, "currency": currency,
+                        "cycle": cycle,
+                    },
+                )
             for name, days, hour in [("Rendez-vous comptable", 1, 10), ("Entretien du logement", 6, 14), ("Réunion de suivi", 15, 9)]:
                 Subscription.objects.get_or_create(
                     workspace=workspace, name=name,

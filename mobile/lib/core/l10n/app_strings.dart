@@ -425,6 +425,8 @@ abstract final class AppStrings {
     'notif.expected': '{amount} — attendue le {date}',
     'notif.dueToday': 'Échéance aujourd\'hui',
     'notif.dueIn': 'Échéance dans {n} j',
+    'notif.alerts': 'Économies détectées',
+    'notif.markAllRead': 'Tout marquer lu',
     'notif.hint':
         'Nouvelle facture ou abonnement non suivi ? Ajoutez-le pour '
         'des rappels complets.',
@@ -814,6 +816,80 @@ abstract final class AppStrings {
     'role.manager': 'Gestionnaire',
     'role.assistant': 'Assistant',
     'role.viewer': 'Lecteur',
+
+    // ── Économies (veille + migration + analyse) ──
+    'sav.tile': 'Économies & veille',
+    'sav.tileSub': 'Offres moins chères, migrations, reste à vivre',
+    'sav.title': 'Économies',
+    'sav.summary': 'Vue d\'ensemble',
+    'sav.charges': 'Charges mensuelles',
+    'sav.incomes': 'Revenus mensuels',
+    'sav.rest': 'Reste à vivre',
+    'sav.potential': 'Économies possibles',
+    'sav.perMonth': '/mois',
+    'sav.perYear': '/an',
+    'sav.suggestions': 'Suggestions',
+    'sav.opportunities': 'Meilleures offres du marché',
+    'sav.noOpp': 'Aucune offre moins chère détectée — vos '
+        'abonnements sont bien placés.',
+    'sav.current': 'Actuel',
+    'sav.offer': 'Offre',
+    'sav.saveMonth': '−{v}/mois',
+    'sav.migrate': 'Migrer',
+    'sav.switchRequests': 'Migrations en cours',
+    'sav.noSwitch': 'Aucune migration en cours.',
+    'sav.switchStatus.requested': 'Demandée',
+    'sav.switchStatus.in_progress': 'En cours',
+    'sav.switchStatus.done': 'Terminée',
+    'sav.switchStatus.cancelled': 'Annulée',
+    'sav.steps': 'Étapes de la migration',
+    'sav.letter': 'Lettre de résiliation',
+    'sav.copyLetter': 'Copier la lettre',
+    'sav.sendLetter': 'Envoyer par e-mail',
+    'sav.providerEmail': 'E-mail du fournisseur',
+    'sav.letterSent': 'Lettre de résiliation envoyée.',
+    'sav.letterSendError': 'Envoi impossible — vérifiez l\'adresse.',
+    'sav.letterCopied': 'Lettre copiée dans le presse-papiers.',
+    'sav.cancelRequest': 'Annuler la migration',
+    'sav.requestCreated': 'Demande de migration créée.',
+    'sav.offers': 'Offres partenaires',
+    'sav.offersSub': 'Vacances, séjours et mieux-vivre — '
+        'sélectionnés selon votre budget dégagé',
+    'sav.noOffers': 'Aucune offre dans votre budget pour le moment.',
+    'sav.loadError': 'Analyse indisponible pour le moment.',
+
+    // ── Revenus ──
+    'inc.tile': 'Revenus',
+    'inc.tileSub': 'Salaires, loyers perçus, activités…',
+    'inc.title': 'Revenus',
+    'inc.empty': 'Aucun revenu déclaré',
+    'inc.emptySub': 'Ajoutez vos sources de revenu pour un '
+        'reste à vivre exact.',
+    'inc.name': 'Nom (ex. Salaire)',
+    'inc.amount': 'Montant',
+    'inc.cycle': 'Fréquence',
+    'inc.active': 'Actif',
+    'inc.added': 'Revenu ajouté.',
+    'inc.updated': 'Revenu mis à jour.',
+    'inc.deleted': 'Revenu supprimé.',
+
+    // ── Scan de facture ──
+    'scan.tile': 'Scanner une facture',
+    'scan.title': 'Scan de facture',
+    'scan.subtitle': 'Photographiez ou importez une facture : '
+        'l\'échéance est créée automatiquement.',
+    'scan.pickFile': 'Choisir un fichier (PDF, image)',
+    'scan.orPaste': 'ou collez le texte de la facture',
+    'scan.pasteHint': 'Collez ici le texte de la facture…',
+    'scan.analyze': 'Analyser',
+    'scan.analyzing': 'Analyse en cours…',
+    'scan.result': 'Champs détectés',
+    'scan.create': 'Créer l\'échéance',
+    'scan.created': 'Échéance créée depuis la facture.',
+    'scan.empty': 'Aucun fichier ou texte fourni.',
+    'scan.noFields': 'Nom ou montant non détecté — '
+        'complétez manuellement.',
+    'scan.editFields': 'Vérifiez et ajustez les champs détectés :',
   };
 
   // ───────────────────────── ENGLISH ─────────────────────────
@@ -1200,6 +1276,8 @@ abstract final class AppStrings {
     'notif.expected': '{amount} — due {date}',
     'notif.dueToday': 'Due today',
     'notif.dueIn': 'Due in {n} d',
+    'notif.alerts': 'Savings detected',
+    'notif.markAllRead': 'Mark all as read',
     'notif.hint':
         'New bill or untracked subscription? Add it for complete reminders.',
 
@@ -1562,5 +1640,79 @@ abstract final class AppStrings {
     'role.manager': 'Manager',
     'role.assistant': 'Assistant',
     'role.viewer': 'Viewer',
+
+    // ── Savings (watch + switching + analysis) ──
+    'sav.tile': 'Savings & watch',
+    'sav.tileSub': 'Cheaper offers, switching, disposable income',
+    'sav.title': 'Savings',
+    'sav.summary': 'Overview',
+    'sav.charges': 'Monthly charges',
+    'sav.incomes': 'Monthly income',
+    'sav.rest': 'Disposable income',
+    'sav.potential': 'Possible savings',
+    'sav.perMonth': '/month',
+    'sav.perYear': '/year',
+    'sav.suggestions': 'Suggestions',
+    'sav.opportunities': 'Best market offers',
+    'sav.noOpp': 'No cheaper offer detected — your subscriptions '
+        'are well placed.',
+    'sav.current': 'Current',
+    'sav.offer': 'Offer',
+    'sav.saveMonth': '−{v}/mo',
+    'sav.migrate': 'Switch',
+    'sav.switchRequests': 'Ongoing switches',
+    'sav.noSwitch': 'No ongoing switch.',
+    'sav.switchStatus.requested': 'Requested',
+    'sav.switchStatus.in_progress': 'In progress',
+    'sav.switchStatus.done': 'Done',
+    'sav.switchStatus.cancelled': 'Cancelled',
+    'sav.steps': 'Switching steps',
+    'sav.letter': 'Cancellation letter',
+    'sav.copyLetter': 'Copy letter',
+    'sav.sendLetter': 'Send by email',
+    'sav.providerEmail': 'Provider email',
+    'sav.letterSent': 'Cancellation letter sent.',
+    'sav.letterSendError': 'Could not send — check the address.',
+    'sav.letterCopied': 'Letter copied to clipboard.',
+    'sav.cancelRequest': 'Cancel switch',
+    'sav.requestCreated': 'Switch request created.',
+    'sav.offers': 'Partner offers',
+    'sav.offersSub': 'Holidays, stays & better living — '
+        'picked for your freed budget',
+    'sav.noOffers': 'No offer within your budget yet.',
+    'sav.loadError': 'Analysis unavailable right now.',
+
+    // ── Incomes ──
+    'inc.tile': 'Income',
+    'inc.tileSub': 'Salaries, rents received, side activities…',
+    'inc.title': 'Income',
+    'inc.empty': 'No income declared',
+    'inc.emptySub': 'Add your income sources for an accurate '
+        'disposable income.',
+    'inc.name': 'Name (e.g. Salary)',
+    'inc.amount': 'Amount',
+    'inc.cycle': 'Frequency',
+    'inc.active': 'Active',
+    'inc.added': 'Income added.',
+    'inc.updated': 'Income updated.',
+    'inc.deleted': 'Income deleted.',
+
+    // ── Invoice scan ──
+    'scan.tile': 'Scan an invoice',
+    'scan.title': 'Invoice scan',
+    'scan.subtitle': 'Photograph or import an invoice: the '
+        'subscription is created automatically.',
+    'scan.pickFile': 'Pick a file (PDF, image)',
+    'scan.orPaste': 'or paste the invoice text',
+    'scan.pasteHint': 'Paste the invoice text here…',
+    'scan.analyze': 'Analyze',
+    'scan.analyzing': 'Analyzing…',
+    'scan.result': 'Detected fields',
+    'scan.create': 'Create subscription',
+    'scan.created': 'Subscription created from invoice.',
+    'scan.empty': 'No file or text provided.',
+    'scan.noFields': 'Name or amount not detected — '
+        'please fill in manually.',
+    'scan.editFields': 'Review and adjust the detected fields:',
   };
 }

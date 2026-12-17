@@ -7,3 +7,6 @@ psycopg[binary]==3.2.10
 cryptography
 openpyxl
 reportlab
+pypdf==7.4.0
+pytesseract==0.3.13
+Pillow==13.0.0

@@ -68,4 +68,40 @@ abstract final class ApiEndpoints {
   /// POST/DELETE /connections/ID/resync/.
   static const connections = 'connections/';
   static String connectionResync(int id) => 'connections/$id/resync/';
+
+  /// POST /import/invoice/ — scan de facture : `text` collé ou
+  /// `file` (PDF/image → OCR serveur). `create=1` crée l'échéance.
+  static const invoiceScan = 'import/invoice/';
+
+  /// GET /market-watch/ — veille tarifaire : meilleure offre du
+  /// marché par abonnement + économie mensuelle/annuelle.
+  static const marketWatch = 'market-watch/';
+
+  /// GET/POST + PATCH/DELETE /incomes/ — sources de revenu.
+  static const incomes = 'incomes/';
+  static String income(int id) => 'incomes/$id/';
+
+  /// GET /offers/ — offres partenaires (vacances, mieux-vivre).
+  static const offers = 'offers/';
+
+  /// GET/POST + PATCH/DELETE /switch-requests/ — migrations de
+  /// fournisseur pilotées (checklist + lettre de résiliation).
+  static const switchRequests = 'switch-requests/';
+  static String switchRequest(int id) => 'switch-requests/$id/';
+
+  /// GET /analysis/ — analyse intelligente revenus/charges :
+  /// reste à vivre, économies potentielles, suggestions.
+  static const analysis = 'analysis/';
+
+  /// Notifications serveur (alertes veille, infos métier) :
+  /// GET /notifications/ + POST `notifications/<id>/read/` ou
+  /// /notifications/read/ {all: true}.
+  static const notifications = 'notifications/';
+  static const notificationsReadAll = 'notifications/read/';
+  static String notificationRead(int id) => 'notifications/$id/read/';
+
+  /// POST `switch-requests/<id>/send-letter/` {email} — envoi
+  /// réel de la lettre de résiliation au fournisseur.
+  static String switchSendLetter(int id) =>
+      'switch-requests/$id/send-letter/';
 }
