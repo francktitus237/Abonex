@@ -891,6 +891,15 @@ abstract final class AppStrings {
     'scan.noFields': 'Nom ou montant non détecté — '
         'complétez manuellement.',
     'scan.editFields': 'Vérifiez et ajustez les champs détectés :',
+    'scan.fab': 'Scanner',
+    'scan.live': 'Scan en direct',
+    'scan.liveSub': 'Pointez la caméra — détection automatique',
+    'scan.searching': 'Recherche de texte sur la facture…',
+    'scan.found': 'Facture détectée — analyse…',
+    'scan.capture': 'Capturer',
+    'scan.align': 'Cadrez la facture entière dans le rectangle',
+    'scan.cameraDenied': 'Caméra indisponible ou accès refusé. '
+        'Autorisez la caméra dans les réglages.',
   };
 
   // ───────────────────────── ENGLISH ─────────────────────────
@@ -1716,5 +1725,14 @@ abstract final class AppStrings {
     'scan.noFields': 'Name or amount not detected — '
         'please fill in manually.',
     'scan.editFields': 'Review and adjust the detected fields:',
+    'scan.fab': 'Scan',
+    'scan.live': 'Live scan',
+    'scan.liveSub': 'Point the camera — automatic detection',
+    'scan.searching': 'Looking for text on the invoice…',
+    'scan.found': 'Invoice detected — analysing…',
+    'scan.capture': 'Capture',
+    'scan.align': 'Frame the whole invoice in the rectangle',
+    'scan.cameraDenied': 'Camera unavailable or access denied. '
+        'Allow camera access in the settings.',
   };
 }
