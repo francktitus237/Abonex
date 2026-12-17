@@ -3265,11 +3265,28 @@ def _parse_invoice_fields(text):
     lower = text.lower()
 
     # --- Fournisseur : nom du catalogue présent dans le texte ---
+    # Les noms courts (< 6 car.) exigent des frontières de mot —
+    # sinon « One » matcherait « vodaFONE », « Play » « disPLAY ». ---
+    def _word_hit(key: str) -> bool:
+        if len(key) >= 6:
+            return key in lower
+        start = 0
+        while True:
+            i = lower.find(key, start)
+            if i == -1:
+                return False
+            before = lower[i - 1] if i else " "
+            j = i + len(key)
+            after = lower[j] if j < len(lower) else " "
+            if not before.isalnum() and not after.isalnum():
+                return True
+            start = i + 1
+
     best_name = None
     for p in CATALOG:
         for part in p["name"].split("/"):
             key = part.strip().lower()
-            if len(key) >= 3 and key in lower:
+            if len(key) >= 3 and _word_hit(key):
                 if best_name is None or len(key) > len(best_name):
                     best_name = key
                     out["provider"] = part.strip()
@@ -3326,17 +3343,82 @@ def _parse_invoice_fields(text):
                 out["category"] = cat
                 break
 
-    # --- Devise ---
+    # --- Devise : codes ISO les plus courants dans le monde.
+    # Les symboles ambigus (« $ », « kr »…) ne sont testés qu'en
+    # dernier recours — les codes alpha priment. ---
     ccy_map = [
         (("fcfa", "xaf", "cfaf"), "XAF"),
         (("xof",), "XOF"),
         (("€", "eur", "euros"), "EUR"),
-        (("$", "usd"), "USD"),
+        (("usd", "us$", "u.s.$"), "USD"),
         (("£", "gbp"), "GBP"),
         (("ngn", "₦"), "NGN"),
+        (("ghs", "₵"), "GHS"),
+        (("kes", "ksh"), "KES"),
+        (("tzs",), "TZS"),
+        (("ugx", "ush"), "UGX"),
+        (("zmw",), "ZMW"),
+        (("mzn",), "MZN"),
+        (("zar",), "ZAR"),
         (("mad", "dh"), "MAD"),
+        (("dzd",), "DZD"),
+        (("tnd",), "TND"),
+        (("egp",), "EGP"),
+        (("lyd",), "LYD"),
+        (("sdd", "sdg"), "SDG"),
+        (("etb",), "ETB"),
         (("chf",), "CHF"),
         (("cad",), "CAD"),
+        (("aud",), "AUD"),
+        (("nzd",), "NZD"),
+        (("brl", "r$"), "BRL"),
+        (("mxn",), "MXN"),
+        (("ars",), "ARS"),
+        (("clp",), "CLP"),
+        (("cop",), "COP"),
+        (("pen",), "PEN"),
+        (("uyu",), "UYU"),
+        (("inr", "₹"), "INR"),
+        (("pkr",), "PKR"),
+        (("bdt",), "BDT"),
+        (("lkr",), "LKR"),
+        (("cny", "rmb", "cnh"), "CNY"),
+        (("jpy", "¥"), "JPY"),
+        (("krw", "₩"), "KRW"),
+        (("hkd",), "HKD"),
+        (("twd",), "TWD"),
+        (("sgd",), "SGD"),
+        (("myr", "rm"), "MYR"),
+        (("idr", "rp"), "IDR"),
+        (("php", "₱"), "PHP"),
+        (("thb", "฿"), "THB"),
+        (("vnd", "₫"), "VND"),
+        (("aed",), "AED"),
+        (("sar",), "SAR"),
+        (("qar",), "QAR"),
+        (("kwd",), "KWD"),
+        (("bhd",), "BHD"),
+        (("omr",), "OMR"),
+        (("jod",), "JOD"),
+        (("ils", "₪"), "ILS"),
+        (("try", "₺"), "TRY"),
+        (("pln", "zł"), "PLN"),
+        (("czk", "kč"), "CZK"),
+        (("huf",), "HUF"),
+        (("ron", "lei"), "RON"),
+        (("bgn",), "BGN"),
+        (("hrk",), "HRK"),
+        (("rsd",), "RSD"),
+        (("uah", "₴"), "UAH"),
+        (("rub", "₽"), "RUB"),
+        (("sek",), "SEK"),
+        (("nok",), "NOK"),
+        (("dkk",), "DKK"),
+        (("isk",), "ISK"),
+        (("gel", "₾"), "GEL"),
+        (("kzt", "₸"), "KZT"),
+        (("uzs",), "UZS"),
+        (("$",), "USD"),
     ]
     for needles, code in ccy_map:
         if any(n in lower for n in needles):
@@ -3344,13 +3426,21 @@ def _parse_invoice_fields(text):
             break
 
     # --- Montant : après un marqueur (total, montant, à payer…)
-    # sinon le plus grand nombre décimal du document. ---
+    # sinon le plus grand nombre décimal du document.
+    # Les dates sont masquées pour éviter que « due 2025-12-01 »
+    # ou « échéance 15/12/2025 » soit pris pour un montant. ---
+    lower_nodate = _re.sub(
+        r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}",
+        " ", lower,
+    )
     candidates = []
     for mm in _re.finditer(
         r"(total|montant|amount|ttc|à\s+payer|a\s+payer|due|"
-        r"net\s+à\s+payer|facture|invoice)\s*[:\-]?\s*"
-        r"([^\d]{0,15})(\d[\d\s.,]{1,15}\d)",
-        lower,
+        r"net\s+à\s+payer|facture|invoice|bill|billing|payment|"
+        r"paiement|pago|pagamento|fatura|rechnung|bolletta|"
+        r"recibo|cuenta|cobro|factuur|solde|reste\s+à\s+payer)\s*"
+        r"[:\-]?\s*([^\d]{0,15})(\d[\d\s.,]{1,15}\d)",
+        lower_nodate,
     ):
         # « Facture n° 4452 » — le numéro de facture, pas un prix.
         if mm.group(1) in ("facture", "invoice") and _re.search(
@@ -3358,8 +3448,23 @@ def _parse_invoice_fields(text):
         ):
             continue
         candidates.append(mm.group(3))
+    # Nombre collé à un code devise (« KES 5500 », « 450 TRY »)
     candidates += _re.findall(
-        r"\d[\d\s]{0,10}[.,]\d{1,2}", lower
+        r"(?:fcfa|xaf|xof|eur|usd|gbp|ngn|ghs|kes|tzs|ugx|zmw|zar|"
+        r"mad|dzd|tnd|egp|chf|cad|aud|nzd|brl|mxn|ars|clp|cop|pen|"
+        r"uyu|inr|pkr|bdt|lkr|cny|jpy|krw|hkd|twd|sgd|myr|idr|php|"
+        r"thb|vnd|aed|sar|qar|kwd|try|pln|czk|huf|ron|sek|nok|dkk|"
+        r"uah|rub|gel|kzt)\s*[:\-]?\s*(\d[\d\s.,]{1,15}\d)|"
+        r"(\d[\d\s.,]{1,15}\d)\s*(?:fcfa|xaf|eur|usd|gbp|ngn|kes|"
+        r"zar|mad|inr|brl|jpy|aed|sar|try|pln|sek|nok|dkk)",
+        lower_nodate,
+    )
+    candidates = [
+        c if isinstance(c, str) else (c[0] or c[1])
+        for c in candidates
+    ]
+    candidates += _re.findall(
+        r"\d[\d\s]{0,10}[.,]\d{1,2}", lower_nodate
     )[:30]
     amount = None
     for raw in candidates:
