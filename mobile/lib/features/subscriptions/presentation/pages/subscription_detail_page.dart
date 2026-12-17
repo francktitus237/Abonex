@@ -785,7 +785,9 @@ class _AttachmentsState extends State<_Attachments> {
     if (files.isEmpty) return;
     final file = files.single;
     final path = file.path;
-    if (path == null || !mounted) return;
+    // Web : pas de chemin local — on lit les octets à la place.
+    final bytes = path == null ? await file.readAsBytes() : null;
+    if (path == null && bytes == null || !mounted) return;
     final errMsg = context.tr('att.error');
     setState(() => _busy = true);
     try {
@@ -793,6 +795,7 @@ class _AttachmentsState extends State<_Attachments> {
         subscriptionId: widget.subscriptionId,
         path: path,
         filename: file.name,
+        bytes: bytes,
       );
       unawaited(_load());
     } catch (_) {

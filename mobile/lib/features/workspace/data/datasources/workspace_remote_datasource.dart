@@ -268,6 +268,16 @@ class WorkspaceRemoteDataSource {
     return savePath;
   }
 
+  /// Même export renvoyé en octets — utilisé sur le web où
+  /// il n'y a pas de système de fichiers.
+  Future<List<int>> exportCsvBytes() async {
+    final res = await _dio.get<List<int>>(
+      ApiEndpoints.exportCsv,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return res.data ?? const [];
+  }
+
   /// DELETE /auth/me/ {password} — suppression définitive
   /// du compte (le mot de passe confirme l'action côté API).
   Future<void> deleteAccount(String password) async {

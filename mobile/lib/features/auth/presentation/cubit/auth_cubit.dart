@@ -90,9 +90,20 @@ class AuthCubit extends Cubit<AuthState> {
     );
   }
 
-  /// Upload une nouvelle photo de profil (fichier local).
-  Future<Result<User>> uploadAvatar(String path) =>
-      _emit(_repository.uploadAvatar(path));
+  /// Upload une nouvelle photo de profil (fichier local, ou
+  /// octets sur le web où il n'y a pas de chemin).
+  Future<Result<User>> uploadAvatar({
+    String? path,
+    List<int>? bytes,
+    String? filename,
+  }) =>
+      _emit(
+        _repository.uploadAvatar(
+          path: path,
+          bytes: bytes,
+          filename: filename,
+        ),
+      );
 
   /// Retire la photo de profil.
   Future<Result<User>> removeAvatar() => _emit(_repository.removeAvatar());

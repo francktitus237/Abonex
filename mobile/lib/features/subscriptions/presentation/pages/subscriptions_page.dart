@@ -59,13 +59,17 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     );
     if (files.isEmpty || !mounted) return;
     final path = files.single.path;
-    if (path == null) return;
+    // Web : pas de chemin local — on lit les octets à la place.
+    final bytes = path == null ? await files.single.readAsBytes() : null;
+    if (path == null && bytes == null) return;
+    if (!mounted) return;
     final errMsg = context.tr('imp.error');
     final ds = getIt<SubscriptionRemoteDataSource>();
     try {
       final res = await ds.importStatement(
         path: path,
         filename: files.single.name,
+        bytes: bytes,
       );
       if (!mounted) return;
       unawaited(
