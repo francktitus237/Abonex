@@ -16,6 +16,8 @@ import '../../features/dashboard/presentation/pages/dashboard_page.dart';
 import '../../features/notifications/presentation/pages/notifications_page.dart';
 import '../../features/profile/presentation/pages/profile_page.dart';
 import '../../features/reports/presentation/pages/reports_page.dart';
+import '../../features/savings/presentation/pages/incomes_page.dart';
+import '../../features/savings/presentation/pages/savings_page.dart';
 import '../../features/subscriptions/presentation/pages/subscription_detail_page.dart';
 import '../../features/subscriptions/presentation/pages/subscriptions_page.dart';
 import '../../features/users/presentation/pages/users_page.dart';
@@ -67,6 +69,13 @@ abstract final class AppRoutes {
 
   /// Gestion des employés — espaces entreprise uniquement.
   static const employees = '/employees';
+
+  /// Économies : veille tarifaire, migrations de fournisseur,
+  /// analyse revenus/charges, offres partenaires.
+  static const savings = '/savings';
+
+  /// Sources de revenu — alimentent l'analyse et le reste à vivre.
+  static const incomes = '/incomes';
 
   /// Détail d'un abonnement — `/subscriptions/42`.
   static String subscriptionDetail(String id) => '/subscriptions/$id';
@@ -240,6 +249,14 @@ GoRouter buildRouter(AuthCubit authCubit, SettingsStorage settingsStorage) {
       GoRoute(
         path: AppRoutes.employees,
         builder: (_, _) => const EmployeesPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.savings,
+        builder: (_, _) => const SavingsPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.incomes,
+        builder: (_, _) => const IncomesPage(),
       ),
     ],
   );

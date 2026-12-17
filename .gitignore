@@ -42,3 +42,6 @@ mobile/macos/.symlinks/
 .DS_Store
 Thumbs.db
 nul
+
+# Fichiers verrous Office
+~\$*

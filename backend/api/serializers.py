@@ -2,8 +2,9 @@ from django.contrib.auth.models import User
 from rest_framework import serializers
 
 from .models import (
-    Attachment, Budget, Department, Employee, Membership,
-    Payment, PayrollItem, Subscription, Supplier, Webhook,
+    AppNotification, Attachment, Budget, Department, Employee,
+    Income, MarketOffer, Membership, PartnerOffer, Payment,
+    PayrollItem, Subscription, Supplier, SwitchRequest, Webhook,
     Workspace,
 )
 
@@ -293,5 +294,84 @@ class PaymentSerializer(serializers.ModelSerializer):
             "id", "amount", "amount_paid", "method", "reference",
             "status", "approved_by", "rejection_reason",
             "due_date", "paid_at",
+        ]
+        read_only_fields = fields
+
+
+class IncomeSerializer(serializers.ModelSerializer):
+    """Source de revenu — sert au rapprochement charges/revenus
+    de l'analyse intelligente (reste à vivre réel)."""
+
+    class Meta:
+        model = Income
+        fields = [
+            "id", "name", "amount", "currency", "cycle",
+            "active", "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+
+class PartnerOfferSerializer(serializers.ModelSerializer):
+    """Offre partenaire (vacances, séjours, mieux-vivre)."""
+
+    class Meta:
+        model = PartnerOffer
+        fields = [
+            "id", "title", "kind", "partner", "description",
+            "price", "currency", "url", "country", "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+
+class SwitchRequestSerializer(serializers.ModelSerializer):
+    """Demande de migration de fournisseur — steps = checklist
+    [{label, done}] générée à la création, letter = résiliation
+    type prête à envoyer."""
+
+    subscription_name = serializers.CharField(
+        source="subscription.name", read_only=True
+    )
+    subscription_provider = serializers.CharField(
+        source="subscription.provider", read_only=True
+    )
+
+    class Meta:
+        model = SwitchRequest
+        fields = [
+            "id", "subscription", "subscription_name",
+            "subscription_provider", "target_provider",
+            "target_plan", "target_amount", "target_currency",
+            "status", "steps", "letter", "created_by",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = [
+            "id", "subscription_name", "subscription_provider",
+            "steps", "letter", "created_by", "created_at",
+            "updated_at",
+        ]
+
+
+class MarketOfferSerializer(serializers.ModelSerializer):
+    """Offre tarifaire du marché — poussée par les partenaires
+    ou importée, lue par la veille en priorité sur CATALOG."""
+
+    class Meta:
+        model = MarketOffer
+        fields = [
+            "id", "provider", "plan_label", "category", "amount",
+            "currency", "cycle", "countries", "url", "source",
+            "active", "fetched_at",
+        ]
+        read_only_fields = ["id", "fetched_at"]
+
+
+class AppNotificationSerializer(serializers.ModelSerializer):
+    """Notification serveur (alerte économie, info métier)."""
+
+    class Meta:
+        model = AppNotification
+        fields = [
+            "id", "kind", "title", "body", "data",
+            "read_at", "created_at",
         ]
         read_only_fields = fields

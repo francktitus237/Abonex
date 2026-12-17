@@ -148,6 +148,13 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
               onPressed: _importStatement,
               icon: const Icon(LucideIcons.fileUp, size: 20),
             ),
+          // Création par scan de facture (objectif v2) —
+          // fichier PDF/image ou texte collé.
+          IconButton(
+            tooltip: context.tr('scan.tile'),
+            onPressed: _scanInvoice,
+            icon: const Icon(LucideIcons.scanLine, size: 20),
+          ),
           IconButton(
             tooltip: context.tr('subs.integrations'),
             onPressed: () => context.push(AppRoutes.integrations),
@@ -376,6 +383,127 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     );
   }
 
+  /// Scan de facture (objectif v2) : fichier PDF/image ou texte
+  /// collé → le serveur détecte fournisseur, montant, cycle,
+  /// échéance → le formulaire s'ouvre pré-rempli pour validation.
+  Future<void> _scanInvoice() async {
+    final ds = getIt<WorkspaceRemoteDataSource>();
+    // Choix de la source : fichier (PDF, image, txt) ou collage.
+    final mode = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(LucideIcons.fileUp),
+              title: Text(ctx.tr('scan.pickFile')),
+              onTap: () => Navigator.of(ctx).pop('file'),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.clipboardPaste),
+              title: Text(ctx.tr('scan.orPaste')),
+              onTap: () => Navigator.of(ctx).pop('text'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (mode == null || !mounted) return;
+
+    String? path;
+    String? filename;
+    List<int>? bytes;
+    String? text;
+    if (mode == 'file') {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'txt'],
+      );
+      if (files.isEmpty || !mounted) return;
+      final picked = files.single;
+      path = picked.path;
+      filename = picked.name;
+      // Sur le web il n'y a pas de chemin local : on lit les
+      // octets du fichier à la place.
+      if (path == null) bytes = await picked.readAsBytes();
+      if (path == null && bytes == null) return;
+    } else {
+      final controller = TextEditingController();
+      text = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(ctx.tr('scan.orPaste')),
+          content: TextField(
+            controller: controller,
+            maxLines: 8,
+            decoration: InputDecoration(
+              hintText: ctx.tr('scan.pasteHint'),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(ctx.tr('common.cancel')),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(ctx).pop(controller.text),
+              child: Text(ctx.tr('scan.analyze')),
+            ),
+          ],
+        ),
+      );
+      controller.dispose();
+      if (text == null || text.trim().isEmpty || !mounted) return;
+    }
+
+    try {
+      final res = mode == 'file'
+          ? await ds.scanInvoiceFile(
+              path,
+              filename ?? 'facture',
+              bytes: bytes,
+            )
+          : await ds.scanInvoiceText(text!);
+      if (!mounted) return;
+      final warning = res['warning'] as String?;
+      final parsed = res['parsed'] as Map<String, dynamic>? ?? {};
+      if (parsed.isEmpty || parsed['name'] == null) {
+        toastification.show(
+          context: context,
+          type: ToastificationType.warning,
+          title: Text(warning ?? context.tr('scan.noFields')),
+          autoCloseDuration: const Duration(seconds: 4),
+        );
+        return;
+      }
+      // Le formulaire s'ouvre pré-rempli — l'utilisateur
+      // vérifie et corrige avant de créer l'échéance.
+      showSubscriptionFormSheet(context, prefill: parsed);
+      if (warning != null) {
+        toastification.show(
+          context: context,
+          type: ToastificationType.info,
+          title: Text(warning),
+          autoCloseDuration: const Duration(seconds: 4),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        toastification.show(
+          context: context,
+          type: ToastificationType.error,
+          title: Text(context.tr('common.loadError')),
+          autoCloseDuration: const Duration(seconds: 3),
+        );
+      }
+    }
+  }
+
   void _showAddSheet(BuildContext context) =>
       showSubscriptionFormSheet(context, isEvent: _showEvents);
 }
@@ -388,6 +516,7 @@ void showSubscriptionFormSheet(
   BuildContext context, {
   Subscription? existing,
   bool isEvent = false,
+  Map<String, dynamic>? prefill,
 }) {
   showModalBottomSheet<void>(
     context: context,
@@ -399,7 +528,11 @@ void showSubscriptionFormSheet(
     useRootNavigator: true,
     builder: (_) => BlocProvider.value(
       value: context.read<SubscriptionsCubit>(),
-      child: _AddSubscriptionSheet(existing: existing, isEvent: isEvent),
+      child: _AddSubscriptionSheet(
+        existing: existing,
+        isEvent: isEvent,
+        prefill: prefill,
+      ),
     ),
   );
 }
@@ -442,9 +575,17 @@ class _FilterChip extends StatelessWidget {
 /// Formulaire d'ajout/édition en bottom sheet — validé localement,
 /// envoyé au SubscriptionsCubit. [existing] non null = édition.
 class _AddSubscriptionSheet extends StatefulWidget {
-  const _AddSubscriptionSheet({this.existing, this.isEvent = false});
+  const _AddSubscriptionSheet({
+    this.existing,
+    this.isEvent = false,
+    this.prefill,
+  });
 
   final Subscription? existing;
+
+  /// Champs détectés par le scan de facture — pré-remplissent
+  /// le formulaire en mode création, l'utilisateur valide.
+  final Map<String, dynamic>? prefill;
 
   /// Pré-sélection « Rendez-vous » quand on ajoute depuis
   /// l'onglet dédié — l'utilisateur peut toujours basculer.
@@ -547,6 +688,37 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
       _department = e.department;
       _noticeDays.text = '${e.noticePeriodDays ?? ''}';
       _assignee = e.assignee;
+    }
+    // Pré-remplissage par scan de facture (mode création) :
+    // les champs détectés sont éditables avant validation.
+    final p = widget.prefill;
+    if (e == null && p != null) {
+      _name.text = (p['name'] as String?) ?? '';
+      _provider.text = (p['provider'] as String?) ?? '';
+      final amount = p['amount'];
+      if (amount != null) {
+        _amount.text = amount is num && amount == amount.roundToDouble()
+            ? amount.toStringAsFixed(0)
+            : '$amount';
+      }
+      if (p['category'] is String) {
+        _category = SubscriptionCategory.values.firstWhere(
+          (c) => c.name == p['category'],
+          orElse: () => SubscriptionCategory.other,
+        );
+      }
+      if (p['cycle'] is String) {
+        _cycle = BillingCycle.values.firstWhere(
+          (c) => c.name == p['cycle'],
+          orElse: () => BillingCycle.monthly,
+        );
+      }
+      if (p['currency'] is String &&
+          (p['currency'] as String).isNotEmpty) {
+        _currency = p['currency'] as String;
+      }
+      final due = DateTime.tryParse('${p['next_due_date'] ?? ''}');
+      if (due != null) _firstDue = due;
     }
     // Fournisseurs connus du pays → autocomplétion du champ.
     _loadProviders();
