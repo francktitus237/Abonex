@@ -23,6 +23,13 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
+    <!-- Scan de facture à l'appareil photo : délégué à l'app
+         caméra du système (intent) — pas de permission CAMERA
+         requise, mais le feature flag évite le filtrage Play
+         Store sur les appareils sans caméra. -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false"/>
     <application
         android:label="Abonex"
         android:name="${applicationName}"

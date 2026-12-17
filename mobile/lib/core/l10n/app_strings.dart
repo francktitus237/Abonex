@@ -878,6 +878,7 @@ abstract final class AppStrings {
     'scan.title': 'Scan de facture',
     'scan.subtitle': 'Photographiez ou importez une facture : '
         'l\'échéance est créée automatiquement.',
+    'scan.takePhoto': 'Prendre une photo de la facture',
     'scan.pickFile': 'Choisir un fichier (PDF, image)',
     'scan.orPaste': 'ou collez le texte de la facture',
     'scan.pasteHint': 'Collez ici le texte de la facture…',
@@ -1702,6 +1703,7 @@ abstract final class AppStrings {
     'scan.title': 'Invoice scan',
     'scan.subtitle': 'Photograph or import an invoice: the '
         'subscription is created automatically.',
+    'scan.takePhoto': 'Take a photo of the invoice',
     'scan.pickFile': 'Pick a file (PDF, image)',
     'scan.orPaste': 'or paste the invoice text',
     'scan.pasteHint': 'Paste the invoice text here…',
