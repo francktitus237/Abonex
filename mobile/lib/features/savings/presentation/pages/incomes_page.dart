@@ -243,7 +243,13 @@ class _IncomeSheetState extends State<_IncomeSheet> {
   String _cycle = 'monthly';
   bool _submitting = false;
 
-  static const _cycles = ['monthly', 'weekly', 'quarterly', 'yearly'];
+  static const _cycles = [
+    'monthly',
+    'weekly',
+    'quarterly',
+    'yearly',
+    'once',
+  ];
 
   @override
   void initState() {

@@ -1,10 +1,9 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:toastification/toastification.dart';
 
@@ -407,13 +406,17 @@ class _EmployeeTile extends StatelessWidget {
     try {
       final bytes = await getIt<WorkspaceRemoteDataSource>()
           .payslipBytes(employee.id, period);
-      final dir = await getTemporaryDirectory();
-      final file = File(
-        '${dir.path}/bulletin_${employee.name}_$period.pdf',
-      );
-      await file.writeAsBytes(bytes);
+      // XFile.fromData : partage natif OU téléchargement web.
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(file.path)]),
+        ShareParams(
+          files: [
+            XFile.fromData(
+              Uint8List.fromList(bytes),
+              name: 'bulletin_${employee.name}_$period.pdf',
+              mimeType: 'application/pdf',
+            ),
+          ],
+        ),
       );
     } catch (_) {
       if (context.mounted) {

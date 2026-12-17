@@ -40,8 +40,13 @@ abstract class AuthRepository {
   });
 
   /// Upload une photo de profil — [path] pointe un fichier image
-  /// local (déjà redimensionné par la présentation).
-  Future<Result<User>> uploadAvatar(String path);
+  /// local (déjà redimensionné par la présentation). Sur le web
+  /// il n'y a pas de chemin : passer les [bytes] à la place.
+  Future<Result<User>> uploadAvatar({
+    String? path,
+    List<int>? bytes,
+    String? filename,
+  });
 
   /// Retire la photo de profil (avatar = chaîne vide côté API).
   Future<Result<User>> removeAvatar();

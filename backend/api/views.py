@@ -3201,6 +3201,8 @@ def _extract_invoice_text(upload, pasted_text):
     if upload is None:
         return "", "none", "Fichier ou texte requis."
     name = (upload.name or "").lower()
+    if upload.size and upload.size > 10 * 1024 * 1024:
+        return "", "file", "Fichier trop volumineux (10 Mo max)."
     data = upload.read()
     if name.endswith(".pdf") or data[:5] == b"%PDF-":
         try:
@@ -3543,7 +3545,10 @@ def _watch_opportunities(workspace, subs):
     catalog = _market_plans(country)
 
     def plan_monthly(plan):
-        return plan["amount"] * _MONTHLY_FACTOR.get(
+        # amount peut être une string (Decimal sérialisé dans
+        # le JSONField plans d'une offre poussée par un
+        # partenaire) — float() absorbe les deux formes.
+        return float(plan.get("amount") or 0) * _MONTHLY_FACTOR.get(
             plan.get("cycle"), 1.0
         )
 
@@ -3570,7 +3575,7 @@ def _watch_opportunities(workspace, subs):
             if not same_provider and p["category"] != s.category:
                 continue
             for plan in p.get("plans") or []:
-                if plan["currency"] != s.currency:
+                if plan.get("currency") != s.currency:
                     continue
                 monthly = plan_monthly(plan)
                 saving = current - monthly
@@ -3582,7 +3587,8 @@ def _watch_opportunities(workspace, subs):
                             score,
                             {
                                 "provider": p["name"],
-                                "label": plan["label"],
+                                "label": plan.get("label")
+                                or p["name"],
                                 "monthly": round(monthly, 2),
                                 "same_provider": same_provider,
                             },
@@ -3808,12 +3814,23 @@ class SwitchRequestListCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         notice = sub.notice_period_days or 30
+        target_amount = request.data.get("target_amount") or None
+        if target_amount is not None:
+            from decimal import Decimal, InvalidOperation
+
+            try:
+                target_amount = Decimal(str(target_amount))
+            except (InvalidOperation, ValueError, TypeError):
+                return Response(
+                    {"target_amount": ["Montant invalide."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         obj = SwitchRequest.objects.create(
             workspace=ws,
             subscription=sub,
             target_provider=target_provider[:120],
             target_plan=(request.data.get("target_plan") or "")[:120],
-            target_amount=request.data.get("target_amount") or None,
+            target_amount=target_amount,
             target_currency=(
                 request.data.get("target_currency") or sub.currency
             )[:8],

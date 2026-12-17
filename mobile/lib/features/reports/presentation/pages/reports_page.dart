@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:toastification/toastification.dart';
 
@@ -716,13 +715,21 @@ class _ExportCardState extends State<_ExportCard> {
     try {
       final bytes = await getIt<WorkspaceRemoteDataSource>()
           .exportBytes(format);
-      final dir = await getTemporaryDirectory();
-      final file = File(
-        '${dir.path}/abonex_rapport.${format == 'xlsx' ? 'xlsx' : 'pdf'}',
-      );
-      await file.writeAsBytes(bytes);
+      // XFile.fromData : partage natif OU téléchargement web.
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(file.path)]),
+        ShareParams(
+          files: [
+            XFile.fromData(
+              Uint8List.fromList(bytes),
+              name:
+                  'abonex_rapport.${format == 'xlsx' ? 'xlsx' : 'pdf'}',
+              mimeType: format == 'xlsx'
+                  ? 'application/vnd.openxmlformats-officedocument'
+                      '.spreadsheetml.sheet'
+                  : 'application/pdf',
+            ),
+          ],
+        ),
       );
       if (mounted) {
         toastification.show(

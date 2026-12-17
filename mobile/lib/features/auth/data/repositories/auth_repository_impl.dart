@@ -125,9 +125,17 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<Result<User>> uploadAvatar(String path) async {
+  Future<Result<User>> uploadAvatar({
+    String? path,
+    List<int>? bytes,
+    String? filename,
+  }) async {
     try {
-      final model = await _remote.uploadAvatar(path);
+      final model = await _remote.uploadAvatar(
+        path: path,
+        bytes: bytes,
+        filename: filename,
+      );
       await _local.saveUser(model);
       return Ok(model.toEntity());
     } on DioException catch (e) {

@@ -35,7 +35,13 @@ abstract class AuthRemoteDataSource {
   Future<UserModel> updateMe(Map<String, dynamic> payload);
 
   /// PATCH /auth/me/ multipart {avatar: fichier} → user
-  Future<UserModel> uploadAvatar(String path);
+  /// PATCH /users/me/ multipart — avatar. Sur le web [path]
+  /// est null : passer les [bytes] de l'image.
+  Future<UserModel> uploadAvatar({
+    String? path,
+    List<int>? bytes,
+    String? filename,
+  });
 
   /// POST /auth/password/change/ → 204
   Future<void> changePassword(String current, String next);
@@ -135,15 +141,26 @@ class AuthRemoteDataSourceImpl implements AuthRemoteDataSource {
   }
 
   @override
-  Future<UserModel> uploadAvatar(String path) async {
+  Future<UserModel> uploadAvatar({
+    String? path,
+    List<int>? bytes,
+    String? filename,
+  }) async {
+    final MultipartFile part;
+    if (bytes != null) {
+      part = MultipartFile.fromBytes(
+        bytes,
+        filename: filename ?? 'avatar.png',
+      );
+    } else {
+      part = await MultipartFile.fromFile(
+        path!,
+        filename: filename ?? 'avatar.png',
+      );
+    }
     final res = await _dio.patch<Map<String, dynamic>>(
       ApiEndpoints.me,
-      data: FormData.fromMap({
-        'avatar': await MultipartFile.fromFile(
-          path,
-          filename: 'avatar.png',
-        ),
-      }),
+      data: FormData.fromMap({'avatar': part}),
     );
     return UserModel.fromJson(res.data!);
   }

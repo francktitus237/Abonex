@@ -24,10 +24,12 @@ abstract class SubscriptionRemoteDataSource {
   Future<List<Map<String, dynamic>>> attachments(String subscriptionId);
 
   /// POST /attachments/ multipart — upload reçu/facture.
+  /// Sur le web [path] est null : passer les [bytes] du fichier.
   Future<Map<String, dynamic>> uploadAttachment({
     required String subscriptionId,
-    required String path,
+    String? path,
     String? filename,
+    List<int>? bytes,
   });
 
   Future<void> deleteAttachment(int id);
@@ -41,9 +43,11 @@ abstract class SubscriptionRemoteDataSource {
 
   /// POST `import/transactions/` — relevé CSV MoMo/banque
   /// → rapprochement auto (étude §E).
+  /// Sur le web [path] est null : passer les [bytes] du fichier.
   Future<Map<String, dynamic>> importStatement({
-    required String path,
+    String? path,
     String? filename,
+    List<int>? bytes,
   });
 }
 
@@ -137,12 +141,19 @@ class SubscriptionRemoteDataSourceImpl
   @override
   Future<Map<String, dynamic>> uploadAttachment({
     required String subscriptionId,
-    required String path,
+    String? path,
     String? filename,
+    List<int>? bytes,
   }) async {
+    final MultipartFile part;
+    if (bytes != null) {
+      part = MultipartFile.fromBytes(bytes, filename: filename);
+    } else {
+      part = await MultipartFile.fromFile(path!, filename: filename);
+    }
     final form = FormData.fromMap({
       'subscription': subscriptionId,
-      'file': await MultipartFile.fromFile(path, filename: filename),
+      'file': part,
     });
     final res = await _dio.post<Map<String, dynamic>>(
       'attachments/',
@@ -178,12 +189,17 @@ class SubscriptionRemoteDataSourceImpl
 
   @override
   Future<Map<String, dynamic>> importStatement({
-    required String path,
+    String? path,
     String? filename,
+    List<int>? bytes,
   }) async {
-    final form = FormData.fromMap({
-      'file': await MultipartFile.fromFile(path, filename: filename),
-    });
+    final MultipartFile part;
+    if (bytes != null) {
+      part = MultipartFile.fromBytes(bytes, filename: filename);
+    } else {
+      part = await MultipartFile.fromFile(path!, filename: filename);
+    }
+    final form = FormData.fromMap({'file': part});
     final res = await _dio.post<Map<String, dynamic>>(
       'import/transactions/',
       data: form,

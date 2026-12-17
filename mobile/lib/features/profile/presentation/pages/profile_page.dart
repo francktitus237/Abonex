@@ -383,11 +383,18 @@ Future<void> _downloadMyPayslip(BuildContext context) async {
   try {
     final bytes = await getIt<WorkspaceRemoteDataSource>()
         .myPayslipBytes(period);
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/bulletin_$period.pdf');
-    await file.writeAsBytes(bytes);
+    // XFile.fromData : fonctionne natif ET web (téléchargement
+    // navigateur) — pas de dart:io dans le chemin critique.
     await SharePlus.instance.share(
-      ShareParams(files: [XFile(file.path)]),
+      ShareParams(
+        files: [
+          XFile.fromData(
+            Uint8List.fromList(bytes),
+            name: 'bulletin_$period.pdf',
+            mimeType: 'application/pdf',
+          ),
+        ],
+      ),
     );
   } catch (_) {
     if (context.mounted) {
@@ -403,13 +410,21 @@ Future<void> _downloadMyPayslip(BuildContext context) async {
 
 Future<void> _exportData(BuildContext context) async {
   try {
-    final dir = await getApplicationDocumentsDirectory();
-    final path =
-        '${dir.path}/abonex_export_'
-        '${DateTime.now().millisecondsSinceEpoch}.csv';
-    await getIt<WorkspaceRemoteDataSource>().exportCsv(path);
+    final bytes = await getIt<WorkspaceRemoteDataSource>()
+        .exportCsvBytes();
     await SharePlus.instance.share(
-      ShareParams(files: [XFile(path)], subject: 'Abonex export'),
+      ShareParams(
+        files: [
+          XFile.fromData(
+            Uint8List.fromList(bytes),
+            name:
+                'abonex_export_'
+                '${DateTime.now().millisecondsSinceEpoch}.csv',
+            mimeType: 'text/csv',
+          ),
+        ],
+        subject: 'Abonex export',
+      ),
     );
   } catch (_) {
     if (context.mounted) {
@@ -812,12 +827,23 @@ class _IdentityCard extends StatelessWidget {
         allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
       );
       if (files.isEmpty) return;
-      final path = files.single.path;
-      if (path == null) return;
+      final picked = files.single;
       setSheetState(() => photoBusy = true);
       try {
-        final shrunk = await _shrinkImage(path);
-        final result = await cubit.uploadAvatar(shrunk);
+        Result<User> result;
+        if (picked.path != null) {
+          final shrunk = await _shrinkImage(picked.path!);
+          result = await cubit.uploadAvatar(path: shrunk);
+        } else {
+          // Web : pas de chemin local — octets via file_picker,
+          // redimensionnés en mémoire (File n'existe pas).
+          final raw = await picked.readAsBytes();
+          final bytes = await _shrinkImageBytes(raw) ?? raw;
+          result = await cubit.uploadAvatar(
+            bytes: bytes,
+            filename: picked.name,
+          );
+        }
         setSheetState(() {
           photoBusy = false;
           if (result case Ok(value: final u)) avatarUrl = u.avatarUrl;
@@ -1043,6 +1069,26 @@ Future<String> _shrinkImage(String path, {int max = 512}) async {
   } catch (_) {
     // Fichier illisible → on envoie l'original, le serveur validera.
     return path;
+  }
+}
+
+/// Variante octets de [_shrinkImage] — utilisée sur le web où il
+/// n'y a ni chemin de fichier ni dart:io. Retourne null si le
+/// décodage échoue (l'appelant envoie alors l'original).
+Future<Uint8List?> _shrinkImageBytes(Uint8List src, {int max = 512}) async {
+  try {
+    final codec = await ui.instantiateImageCodec(
+      src,
+      targetWidth: max,
+      targetHeight: max,
+    );
+    final frame = await codec.getNextFrame();
+    final png = await frame.image.toByteData(
+      format: ui.ImageByteFormat.png,
+    );
+    return png?.buffer.asUint8List();
+  } catch (_) {
+    return null;
   }
 }
 
