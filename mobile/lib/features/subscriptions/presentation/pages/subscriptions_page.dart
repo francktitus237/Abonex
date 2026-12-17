@@ -1434,7 +1434,8 @@ class _AddSubscriptionSheetState extends State<_AddSubscriptionSheet> {
                           ),
                           for (final m in _members!)
                             DropdownMenuItem(
-                              value: m['id'] as int,
+                              // L'API sert l'id utilisateur en string.
+                              value: int.tryParse('${m['id']}'),
                               child: Text(
                                 '${m['first_name'] ?? ''} ${m['last_name'] ?? ''}'
                                         .trim()
