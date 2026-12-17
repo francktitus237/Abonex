@@ -3272,6 +3272,24 @@ def _parse_invoice_fields(text):
                     best_name = key
                     out["provider"] = part.strip()
                     out["category"] = p["category"]
+    if best_name is None:
+        # Deuxième passe : premier mot du nom (≥ 3 lettres) — les
+        # factures disent « ORANGE » là où le catalogue connaît
+        # « Orange Cameroun ». Les mots génériques (« free »,
+        # « prime »…) sont exclus pour éviter les faux positifs.
+        generic = {"free", "play", "prime", "live", "plus", "max",
+                   "box", "start", "one", "go", "tv", "neo"}
+        for p in CATALOG:
+            for part in p["name"].split("/"):
+                head = part.strip().lower().split()[0].rstrip("+/&") \
+                    if part.strip() else ""
+                if (len(head) >= 3 and head not in generic
+                        and _re.search(
+                            rf"\b{_re.escape(head)}\b", lower)):
+                    if best_name is None or len(head) > len(best_name):
+                        best_name = head
+                        out["provider"] = part.strip()
+                        out["category"] = p["category"]
     if best_name:
         out["name"] = out["provider"]
     else:
@@ -3280,6 +3298,30 @@ def _parse_invoice_fields(text):
             cand = line.strip()
             if 3 <= len(cand) <= 60 and not cand.isdigit():
                 out["name"] = cand
+                break
+
+    # --- Catégorie : repli par mots-clés quand le fournisseur
+    # n'est pas au catalogue (facture d'un opérateur inconnu).
+    # \b sur les mots ambigus : « eau » ⊂ « nouveau », « sim » ⊂
+    # « simple », « rent » ⊂ « parent », etc. ---
+    if "category" not in out:
+        kw_map = [
+            ("energy", r"électricité|electricity|\bkwh\b|eneo|"
+                       r"\bgaz\b|énergie|energy"),
+            ("water", r"\beau\b|\bwater\b|camwater|\bsde\b|"
+                      r"assainissement"),
+            ("telecom", r"internet|fibre|adsl|forfait|téléphone|"
+                        r"telecom|\bdata\b|\b4g\b|\b5g\b|\bsim\b|mobile"),
+            ("insurance", r"assurance|insurance|cotisation|"
+                          r"prime d'assurance"),
+            ("rent", r"loyer|\brent\b|\bbail\b|quittance"),
+            ("transport", r"transport|péage|\btoll\b|carburant|\bfuel\b"),
+            ("software", r"saas|licen[cs]e|logiciel|software|"
+                         r"streaming|\bcloud\b"),
+        ]
+        for cat, pattern in kw_map:
+            if _re.search(pattern, lower):
+                out["category"] = cat
                 break
 
     # --- Devise ---
@@ -3301,15 +3343,19 @@ def _parse_invoice_fields(text):
 
     # --- Montant : après un marqueur (total, montant, à payer…)
     # sinon le plus grand nombre décimal du document. ---
-    marker = _re.search(
-        r"(?:total|montant|amount|ttc|à\s+payer|a\s+payer|due|"
-        r"net\s+à\s+payer|facture|invoice)\s*[:\-]?\s*"
-        r"[^\d]{0,15}(\d[\d\s.,]{1,15}\d)",
-        lower,
-    )
     candidates = []
-    if marker:
-        candidates.append(marker.group(1))
+    for mm in _re.finditer(
+        r"(total|montant|amount|ttc|à\s+payer|a\s+payer|due|"
+        r"net\s+à\s+payer|facture|invoice)\s*[:\-]?\s*"
+        r"([^\d]{0,15})(\d[\d\s.,]{1,15}\d)",
+        lower,
+    ):
+        # « Facture n° 4452 » — le numéro de facture, pas un prix.
+        if mm.group(1) in ("facture", "invoice") and _re.search(
+            r"(?:^|\s)(?:n|n°|no|num|numéro|réf|ref)\b", mm.group(2)
+        ):
+            continue
+        candidates.append(mm.group(3))
     candidates += _re.findall(
         r"\d[\d\s]{0,10}[.,]\d{1,2}", lower
     )[:30]

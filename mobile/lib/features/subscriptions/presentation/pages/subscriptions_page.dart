@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -397,6 +398,11 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(LucideIcons.camera),
+              title: Text(ctx.tr('scan.takePhoto')),
+              onTap: () => Navigator.of(ctx).pop('camera'),
+            ),
+            ListTile(
               leading: const Icon(LucideIcons.fileUp),
               title: Text(ctx.tr('scan.pickFile')),
               onTap: () => Navigator.of(ctx).pop('file'),
@@ -417,7 +423,20 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     String? filename;
     List<int>? bytes;
     String? text;
-    if (mode == 'file') {
+    if (mode == 'camera') {
+      // Photo prise à la volée : on envoie les octets (le chemin
+      // temporaire varie selon la plateforme et n'existe pas
+      // sur le web). Recadrage léger pour limiter le poids.
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        maxWidth: 2048,
+        imageQuality: 90,
+      );
+      if (photo == null || !mounted) return;
+      filename = photo.name;
+      bytes = await photo.readAsBytes();
+      if (!mounted) return;
+    } else if (mode == 'file') {
       final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'txt'],
@@ -462,13 +481,13 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     }
 
     try {
-      final res = mode == 'file'
-          ? await ds.scanInvoiceFile(
+      final res = mode == 'text'
+          ? await ds.scanInvoiceText(text!)
+          : await ds.scanInvoiceFile(
               path,
-              filename ?? 'facture',
+              filename ?? 'facture.jpg',
               bytes: bytes,
-            )
-          : await ds.scanInvoiceText(text!);
+            );
       if (!mounted) return;
       final warning = res['warning'] as String?;
       final parsed = res['parsed'] as Map<String, dynamic>? ?? {};
