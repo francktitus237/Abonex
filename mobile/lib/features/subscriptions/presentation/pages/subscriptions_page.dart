@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -27,6 +28,7 @@ import '../../data/datasources/subscription_remote_datasource.dart';
 import '../../domain/entities/subscription.dart';
 import '../cubit/subscriptions_cubit.dart';
 import '../widgets/subscription_tile.dart';
+import 'invoice_scanner_page.dart';
 
 /// Onglet Abonnements : recherche, filtres par statut, liste,
 /// et ajout via bottom sheet. Les données viennent du
@@ -182,10 +184,23 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       // chevauchement sur aucun écran.
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(bottom: 8 + AppShell.barInset),
-        child: FloatingActionButton.extended(
-          onPressed: () => _showAddSheet(context),
-          icon: const Icon(LucideIcons.plus, size: 20),
-          label: Text(context.tr('common.add')),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FloatingActionButton.extended(
+              heroTag: 'fab-scan',
+              onPressed: _scanInvoice,
+              icon: const Icon(LucideIcons.scanLine, size: 20),
+              label: Text(context.tr('scan.fab')),
+            ),
+            const SizedBox(height: 10),
+            FloatingActionButton.extended(
+              heroTag: 'fab-add',
+              onPressed: () => _showAddSheet(context),
+              icon: const Icon(LucideIcons.plus, size: 20),
+              label: Text(context.tr('common.add')),
+            ),
+          ],
         ),
       ),
       body: Column(
@@ -394,13 +409,22 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   Future<void> _scanInvoice() async {
     final ds = getIt<WorkspaceRemoteDataSource>();
     // Choix de la source : fichier (PDF, image, txt) ou collage.
-    final mode = await showModalBottomSheet<String>(
+    var mode = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Le flux caméra (startImageStream) n'existe pas
+            // sur le web — le scan en direct reste mobile.
+            if (!kIsWeb)
+              ListTile(
+                leading: const Icon(LucideIcons.scanSearch),
+                title: Text(ctx.tr('scan.live')),
+                subtitle: Text(ctx.tr('scan.liveSub')),
+                onTap: () => Navigator.of(ctx).pop('live'),
+              ),
             ListTile(
               leading: const Icon(LucideIcons.camera),
               title: Text(ctx.tr('scan.takePhoto')),
@@ -427,7 +451,27 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     String? filename;
     List<int>? bytes;
     String? text;
-    if (mode == 'camera') {
+    if (mode == 'live') {
+      // Scan temps réel : OCR embarqué sur le flux caméra.
+      // Renvoie le texte reconnu (analyse texte) ou les octets
+      // de la photo capturée manuellement (OCR serveur).
+      final cap = await Navigator.of(context).push<ScanCapture>(
+        MaterialPageRoute(
+          builder: (_) => const InvoiceScannerPage(),
+        ),
+      );
+      if (cap == null || !mounted) return;
+      if (cap.text != null && cap.text!.trim().isNotEmpty) {
+        mode = 'text';
+        text = cap.text;
+      } else if (cap.bytes != null) {
+        mode = 'file';
+        bytes = cap.bytes!.toList();
+        filename = cap.filename ?? 'scan.jpg';
+      } else {
+        return;
+      }
+    } else if (mode == 'camera') {
       // Photo prise à la volée : on envoie les octets (le chemin
       // temporaire varie selon la plateforme et n'existe pas
       // sur le web). Recadrage léger pour limiter le poids.
