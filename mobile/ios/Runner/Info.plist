@@ -18,6 +18,8 @@
 	<string>abonex</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Abonex utilise l'appareil photo pour scanner vos factures et créer vos abonnements automatiquement.</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
